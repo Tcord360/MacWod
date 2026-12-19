@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import ServiceManagement
+import Combine
 
 enum WidgetKind: String, CaseIterable {
     case calendar, battery, weather
@@ -14,21 +14,6 @@ enum WidgetKind: String, CaseIterable {
         case .weather: return NSSize(width: Self.small * 2 + Self.gap, height: Self.small)
         }
     }
-
-    var title: String {
-        switch self {
-        case .calendar: return "Calendar"
-        case .battery: return "Battery"
-        case .weather: return "Weather"
-        }
-    }
-}
-
-// MARK: - Window
-
-final class WidgetWindow: NSWindow {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
 }
 
 /// Transparent overlay that lets you drag a widget around while in edit mode.
@@ -39,8 +24,8 @@ final class DragOverlay: NSView {
     private let grid: CGFloat = 5
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5),
-                                xRadius: AppDelegate.cornerRadius - 1.5, yRadius: AppDelegate.cornerRadius - 1.5)
+        let r = CGFloat(AppSettings.shared.cornerRadius) - 1.5
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: r, yRadius: r)
         path.lineWidth = 2
         path.setLineDash([6, 4], count: 2, phase: 0)
         NSColor.white.withAlphaComponent(0.8).setStroke()
@@ -72,96 +57,113 @@ final class DragOverlay: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 }
 
-// MARK: - App
-
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    static let cornerRadius: CGFloat = 24
-
-    private var statusItem: NSStatusItem!
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    private var statusItem: NSStatusItem?
     private var windows: [WidgetKind: WidgetWindow] = [:]
+    private var glassViews: [WidgetKind: NSView] = [:]
     private var overlays: [WidgetKind: DragOverlay] = [:]
+    private var settingsWindow: NSWindow?
+
     private let clock = ClockModel()
     private let battery = BatteryModel()
     private let weather = WeatherModel()
+    private let settings = AppSettings.shared
+    private let state = AppState()
     private let defaults = UserDefaults.standard
-    private var editMode = false
-
-    private var darkerGlass: Bool {
-        get { defaults.bool(forKey: "darkerGlass") }
-        set { defaults.set(newValue, forKey: "darkerGlass") }
-    }
-
-    private func isVisible(_ k: WidgetKind) -> Bool {
-        defaults.object(forKey: "show.\(k.rawValue)") as? Bool ?? true
-    }
+    private var bag = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         clock.start()
         battery.start()
         weather.start()
-        setupStatusItem()
-        buildAllWindows()
+        updateStatusItem()
+        for k in WidgetKind.allCases where settings.isVisible(k) { buildWindow(k) }
+        observeSettings()
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        // macOS may re-apply the frosted state on activation changes / wake; re-assert our glass settings.
+        for name in [NSApplication.didResignActiveNotification, NSApplication.didBecomeActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(reapplyGlass), name: name, object: nil)
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(reapplyGlass),
+                                                          name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(reapplyGlass),
+                                                          name: NSWorkspace.didWakeNotification, object: nil)
+
+        // First launch with the icon hidden would leave no way in, so show Settings then.
+        if !settings.showMenuBarIcon { openSettings() }
+    }
+
+    /// Opening the app again (Finder, Spotlight, Launchpad) brings up Settings.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return true
+    }
+
+    private func observeSettings() {
+        // Glass look changes: apply live.
+        Publishers.MergeMany(
+            settings.$glassVariant.map { _ in () }.eraseToAnyPublisher(),
+            settings.$tint.map { _ in () }.eraseToAnyPublisher(),
+            settings.$cornerRadius.map { _ in () }.eraseToAnyPublisher()
+        )
+        .dropFirst(3)
+        .receive(on: RunLoop.main)
+        .sink { [weak self] in self?.reapplyGlass() }
+        .store(in: &bag)
+
+        // Turning "keep clear" off can't be undone live on an existing view, so rebuild.
+        settings.$keepGlassActive.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.rebuildAll() }.store(in: &bag)
+
+        settings.$showMenuBarIcon.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateStatusItem() }.store(in: &bag)
+
+        for k in WidgetKind.allCases {
+            let pub: Published<Bool>.Publisher
+            switch k {
+            case .calendar: pub = settings.$showCalendar
+            case .battery: pub = settings.$showBattery
+            case .weather: pub = settings.$showWeather
+            }
+            pub.dropFirst().receive(on: RunLoop.main).sink { [weak self] show in
+                guard let self = self else { return }
+                if show { if self.windows[k] == nil { self.buildWindow(k) } } else { self.removeWindow(k) }
+            }.store(in: &bag)
+        }
+
+        state.$editMode.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] on in self?.applyEditMode(on) }.store(in: &bag)
+        state.$resetPositionsRequest.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.resetPositions() }.store(in: &bag)
     }
 
     // MARK: Status item / menu
 
-    private func setupStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let b = statusItem.button {
-            b.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "MacWod")
+    private func updateStatusItem() {
+        if settings.showMenuBarIcon {
+            guard statusItem == nil else { return }
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            item.button?.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "MacWod")
+            let menu = NSMenu()
+            menu.delegate = self
+            item.menu = menu
+            statusItem = item
+        } else if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
         }
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-
-        let header = NSMenuItem(title: "MacWod — Clear Widgets", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
+        menu.addItem(item("Settings…", #selector(openSettings), ","))
         menu.addItem(.separator())
-
-        let edit = item(editMode ? "Done Editing" : "Edit Widget Positions…", #selector(toggleEdit), "e")
-        menu.addItem(edit)
-        menu.addItem(item("Reset Positions", #selector(resetPositions)))
-        menu.addItem(.separator())
-
-        for k in WidgetKind.allCases {
-            let i = item("Show \(k.title)", #selector(toggleWidget(_:)))
-            i.representedObject = k.rawValue
-            i.state = isVisible(k) ? .on : .off
-            menu.addItem(i)
-        }
-        menu.addItem(.separator())
-
-        let dg = item("Slightly Darker Glass", #selector(toggleDarker))
-        dg.state = darkerGlass ? .on : .off
-        menu.addItem(dg)
-
-        let loc = NSMenuItem(title: "Weather Location", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        let cur = item("Use Current Location", #selector(useCurrentLocation))
-        cur.state = weather.usingCurrentLocation ? .on : .off
-        sub.addItem(cur)
-        let city = item(weather.usingCurrentLocation ? "Set City…" : "City: \(weather.place)…", #selector(setCity))
-        city.state = weather.usingCurrentLocation ? .off : .on
-        sub.addItem(city)
-        loc.submenu = sub
-        menu.addItem(loc)
+        menu.addItem(item(state.editMode ? "Done Editing" : "Edit Widget Positions", #selector(toggleEdit), "e"))
         menu.addItem(item("Refresh Weather", #selector(refreshWeather), "r"))
         menu.addItem(.separator())
-
-        let login = item("Open at Login", #selector(toggleLogin))
-        if #available(macOS 13, *) {
-            login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        }
-        menu.addItem(login)
-        menu.addItem(.separator())
+        menu.addItem(item("Hide Menu Bar Icon", #selector(hideIcon)))
         menu.addItem(item("Quit MacWod", #selector(quit), "q"))
     }
 
@@ -171,19 +173,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return i
     }
 
-    // MARK: Windows
+    // MARK: Settings window
 
-    private func buildAllWindows() {
-        for k in WidgetKind.allCases {
-            windows[k]?.orderOut(nil)
-            windows[k] = nil
-            overlays[k] = nil
-            if isVisible(k) { buildWindow(k) }
+    @objc func openSettings() {
+        if settingsWindow == nil {
+            let host = NSHostingController(rootView: SettingsView(weather: weather, state: state))
+            let w = NSWindow(contentViewController: host)
+            w.title = "MacWod Settings"
+            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.isReleasedWhenClosed = false
+            w.delegate = self
+            w.center()
+            settingsWindow = w
         }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
+    func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === settingsWindow else { return }
+        if state.editMode { state.editMode = false }
+    }
+
+    // MARK: Widget windows
+
     private var normalLevel: NSWindow.Level {
-        // Just above the wallpaper, below Finder's desktop icons — like system widgets.
+        // Just above the wallpaper, below Finder's desktop icons, like system widgets.
         NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
     }
 
@@ -197,10 +212,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         w.isOpaque = false
         w.backgroundColor = .clear
         w.hasShadow = false
-        w.level = editMode ? editLevel : normalLevel
+        w.level = state.editMode ? editLevel : normalLevel
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
-        w.ignoresMouseEvents = !editMode
+        w.ignoresMouseEvents = !state.editMode
         w.isReleasedWhenClosed = false
+        w.appearance = NSAppearance(named: .darkAqua)
 
         let content: NSView
         switch k {
@@ -210,14 +226,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let container = NSView(frame: NSRect(origin: .zero, size: k.size))
-        let glass = Glass.make(cornerRadius: Self.cornerRadius, darker: darkerGlass, content: content)
+        let glass = Glass.make(content: content)
         glass.frame = container.bounds
         glass.autoresizingMask = [.width, .height]
         container.addSubview(glass)
 
         let overlay = DragOverlay(frame: container.bounds)
         overlay.autoresizingMask = [.width, .height]
-        overlay.isHidden = !editMode
+        overlay.isHidden = !state.editMode
         overlay.onDragEnd = { [weak self, weak w] in
             guard let self = self, let w = w else { return }
             self.saveOrigin(k, w.frame.origin)
@@ -227,7 +243,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         w.contentView = container
         w.orderFront(nil)
         windows[k] = w
+        glassViews[k] = glass
         overlays[k] = overlay
+
+        // Re-assert once the view is on screen (AppKit can set the subdued state while attaching).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.reapplyGlass() }
+    }
+
+    private func removeWindow(_ k: WidgetKind) {
+        windows[k]?.orderOut(nil)
+        windows[k] = nil
+        glassViews[k] = nil
+        overlays[k] = nil
+    }
+
+    private func rebuildAll() {
+        for k in WidgetKind.allCases {
+            removeWindow(k)
+            if settings.isVisible(k) { buildWindow(k) }
+        }
+    }
+
+    @objc private func reapplyGlass() {
+        for (_, g) in glassViews { Glass.configure(g) }
+        for (_, o) in overlays { o.needsDisplay = true }
     }
 
     private func defaultOrigin(_ k: WidgetKind) -> NSPoint {
@@ -245,7 +284,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let s = defaults.string(forKey: "origin.\(k.rawValue)") else { return nil }
         let p = NSPointFromString(s)
         let r = NSRect(origin: p, size: k.size)
-        // Only use it if it's still on a connected screen.
         return NSScreen.screens.contains(where: { $0.frame.intersects(r) }) ? p : nil
     }
 
@@ -253,125 +291,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.set(NSStringFromPoint(p), forKey: "origin.\(k.rawValue)")
     }
 
-    // MARK: Actions
-
-    @objc private func toggleEdit() {
-        editMode.toggle()
+    private func applyEditMode(_ on: Bool) {
         for (k, w) in windows {
-            w.level = editMode ? editLevel : normalLevel
-            w.ignoresMouseEvents = !editMode
-            overlays[k]?.isHidden = !editMode
-            w.invalidateCursorRects(for: w.contentView!)
+            w.level = on ? editLevel : normalLevel
+            w.ignoresMouseEvents = !on
+            overlays[k]?.isHidden = !on
+            if let cv = w.contentView { w.invalidateCursorRects(for: cv) }
         }
     }
 
-    @objc private func resetPositions() {
+    private func resetPositions() {
         for k in WidgetKind.allCases {
             defaults.removeObject(forKey: "origin.\(k.rawValue)")
             windows[k]?.setFrameOrigin(defaultOrigin(k))
         }
     }
 
-    @objc private func toggleWidget(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let k = WidgetKind(rawValue: raw) else { return }
-        let show = !isVisible(k)
-        defaults.set(show, forKey: "show.\(k.rawValue)")
-        if show {
-            buildWindow(k)
-        } else {
-            windows[k]?.orderOut(nil)
-            windows[k] = nil
-            overlays[k] = nil
-        }
-    }
+    // MARK: Actions
 
-    @objc private func toggleDarker() {
-        darkerGlass.toggle()
-        buildAllWindows()
-    }
-
-    @objc private func useCurrentLocation() { weather.useCurrentLocation() }
-
-    @objc private func setCity() {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = "Weather location"
-        alert.informativeText = "Type a city name (for example: Harmelen, Utrecht, London)."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.stringValue = weather.usingCurrentLocation ? "" : weather.place
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Set")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let q = field.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
-        weather.setCity(q) { ok in
-            if !ok {
-                let a = NSAlert()
-                a.messageText = "Couldn't find “\(q)”."
-                a.runModal()
-            }
-        }
-    }
-
+    @objc private func toggleEdit() { state.editMode.toggle() }
     @objc private func refreshWeather() { weather.refresh() }
-
-    @objc private func toggleLogin() {
-        guard #available(macOS 13, *) else { return }
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
-        } catch {
-            let a = NSAlert()
-            a.messageText = "Couldn't change Open at Login"
-            a.informativeText = "Move MacWod to your Applications folder and try again.\n\n\(error.localizedDescription)"
-            NSApp.activate(ignoringOtherApps: true)
-            a.runModal()
-        }
+    @objc private func hideIcon() {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "Hide the MacWod menu bar icon?"
+        a.informativeText = "To get back to Settings later, open MacWod again from Applications, Launchpad or Spotlight. You can turn the icon back on there."
+        a.addButton(withTitle: "Hide Icon")
+        a.addButton(withTitle: "Cancel")
+        if a.runModal() == .alertFirstButtonReturn { settings.showMenuBarIcon = false }
     }
-
     @objc private func quit() { NSApp.terminate(nil) }
 
     @objc private func screensChanged() {
-        for (k, w) in windows {
-            if !NSScreen.screens.contains(where: { $0.frame.intersects(w.frame) }) {
-                w.setFrameOrigin(defaultOrigin(k))
-            }
+        for (k, w) in windows where !NSScreen.screens.contains(where: { $0.frame.intersects(w.frame) }) {
+            w.setFrameOrigin(defaultOrigin(k))
         }
-    }
-}
-
-// MARK: - Glass
-
-enum Glass {
-    static func make(cornerRadius: CGFloat, darker: Bool, content: NSView) -> NSView {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            let g = NSGlassEffectView()
-            g.style = .clear
-            g.cornerRadius = cornerRadius
-            if darker { g.tintColor = NSColor.black.withAlphaComponent(0.18) }
-            g.contentView = content
-            return g
-        }
-        #endif
-        // Older macOS: closest thing is a light, behind-window blur.
-        let v = NSVisualEffectView()
-        v.material = .hudWindow
-        v.blendingMode = .behindWindow
-        v.state = .active
-        v.appearance = NSAppearance(named: .vibrantDark)
-        v.wantsLayer = true
-        v.layer?.cornerRadius = cornerRadius
-        v.layer?.masksToBounds = true
-        v.alphaValue = darker ? 1.0 : 0.85
-        content.frame = v.bounds
-        content.autoresizingMask = [.width, .height]
-        v.addSubview(content)
-        return v
     }
 }

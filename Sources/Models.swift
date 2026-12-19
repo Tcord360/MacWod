@@ -327,9 +327,6 @@ final class WeatherModel: NSObject, ObservableObject, CLLocationManagerDelegate 
 
 extension Locale {
     var usesFahrenheit: Bool {
-        if #available(macOS 13, *) {
-            return measurementSystem == .us
-        }
-        return !usesMetricSystem
+        measurementSystem == .us
     }
 }

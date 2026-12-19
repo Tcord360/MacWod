@@ -5,8 +5,9 @@ private let primary = Color.white.opacity(0.92)
 private let secondary = Color.white.opacity(0.62)
 
 private struct ClearText: ViewModifier {
+    @ObservedObject var settings = AppSettings.shared
     func body(content: Content) -> some View {
-        content.shadow(color: .black.opacity(0.18), radius: 1.2, x: 0, y: 0.5)
+        content.shadow(color: .black.opacity(settings.textShadow ? 0.18 : 0), radius: 1.2, x: 0, y: 0.5)
     }
 }
 
