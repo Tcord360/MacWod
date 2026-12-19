@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>MacWod</string>
+    <key>CFBundleDisplayName</key>
+    <string>MacWod</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.tcord360.macwod</string>
+    <key>CFBundleExecutable</key>
+    <string>MacWod</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSLocationUsageDescription</key>
+    <string>MacWod uses your location to show the local weather.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>MacWod uses your location to show the local weather.</string>
+</dict>
+</plist>

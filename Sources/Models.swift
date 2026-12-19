@@ -1,0 +1,335 @@
+import AppKit
+import Combine
+import CoreLocation
+import IOKit.ps
+
+// MARK: - Clock
+
+final class ClockModel: ObservableObject {
+    @Published var now = Date()
+    private var timer: Timer?
+
+    func start() {
+        schedule()
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(tick), name: .NSCalendarDayChanged, object: nil)
+        nc.addObserver(self, selector: #selector(tick), name: .NSSystemClockDidChange, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(tick),
+                                                          name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    private func schedule() {
+        timer?.invalidate()
+        // Fire at the start of the next minute, then every minute.
+        let next = Calendar.current.nextDate(after: Date(), matching: DateComponents(second: 0),
+                                             matchingPolicy: .nextTime) ?? Date().addingTimeInterval(60)
+        let t = Timer(fire: next, interval: 60, repeats: true) { [weak self] _ in self?.now = Date() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    @objc func tick() {
+        DispatchQueue.main.async { self.now = Date(); self.schedule() }
+    }
+}
+
+// MARK: - Battery
+
+final class BatteryModel: ObservableObject {
+    @Published var level: Double = 0        // 0...1
+    @Published var percent: Int? = nil      // nil = no internal battery
+    @Published var charging = false
+    @Published var pluggedIn = false
+    private var timer: Timer?
+
+    func start() {
+        read()
+        let t = Timer(timeInterval: 20, repeats: true) { [weak self] _ in self?.read() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(readNow),
+                                                          name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    @objc func readNow() { read() }
+
+    func read() {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else {
+            percent = nil
+            return
+        }
+        var found = false
+        for ps in list {
+            guard let d = IOPSGetPowerSourceDescription(info, ps)?.takeUnretainedValue() as? [String: Any] else { continue }
+            guard (d[kIOPSTypeKey] as? String) == kIOPSInternalBatteryType else { continue }
+            let cur = d[kIOPSCurrentCapacityKey] as? Int ?? 0
+            let max = d[kIOPSMaxCapacityKey] as? Int ?? 100
+            let pct = max > 0 ? Int((Double(cur) / Double(max) * 100).rounded()) : cur
+            percent = min(100, Swift.max(0, pct))
+            level = Double(percent ?? 0) / 100
+            charging = d[kIOPSIsChargingKey] as? Bool ?? false
+            pluggedIn = (d[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
+            found = true
+            break
+        }
+        if !found { percent = nil }
+    }
+}
+
+// MARK: - Weather
+
+struct HourForecast: Identifiable {
+    let id: Int
+    let label: String
+    let symbol: String
+    let temp: Int
+}
+
+enum WeatherCode {
+    static func symbol(_ code: Int, isDay: Bool) -> String {
+        switch code {
+        case 0: return isDay ? "sun.max.fill" : "moon.stars.fill"
+        case 1, 2: return isDay ? "cloud.sun.fill" : "cloud.moon.fill"
+        case 3: return "cloud.fill"
+        case 45, 48: return "cloud.fog.fill"
+        case 51, 53, 55: return "cloud.drizzle.fill"
+        case 56, 57, 66, 67: return "cloud.sleet.fill"
+        case 61, 63: return "cloud.rain.fill"
+        case 65: return "cloud.heavyrain.fill"
+        case 71, 73, 75, 77, 85, 86: return "cloud.snow.fill"
+        case 80, 81, 82: return isDay ? "cloud.sun.rain.fill" : "cloud.moon.rain.fill"
+        case 95, 96, 99: return "cloud.bolt.rain.fill"
+        default: return "cloud.fill"
+        }
+    }
+
+    static func text(_ code: Int, isDay: Bool) -> String {
+        switch code {
+        case 0: return isDay ? "Sunny" : "Clear"
+        case 1: return isDay ? "Mostly Sunny" : "Mostly Clear"
+        case 2: return "Partly Cloudy"
+        case 3: return "Cloudy"
+        case 45, 48: return "Foggy"
+        case 51, 53, 55: return "Drizzle"
+        case 56, 57: return "Freezing Drizzle"
+        case 61, 63: return "Rain"
+        case 65: return "Heavy Rain"
+        case 66, 67: return "Freezing Rain"
+        case 71, 73, 77: return "Snow"
+        case 75: return "Heavy Snow"
+        case 80, 81: return "Showers"
+        case 82: return "Heavy Showers"
+        case 85, 86: return "Snow Showers"
+        case 95, 96, 99: return "Thunderstorms"
+        default: return "—"
+        }
+    }
+}
+
+private struct OMResponse: Decodable {
+    struct Current: Decodable {
+        let time: Int
+        let temperature_2m: Double
+        let weather_code: Int
+        let is_day: Int
+    }
+    struct Hourly: Decodable {
+        let time: [Int]
+        let temperature_2m: [Double?]
+        let weather_code: [Int?]
+        let is_day: [Int?]
+    }
+    struct Daily: Decodable {
+        let time: [Int]
+        let temperature_2m_max: [Double?]
+        let temperature_2m_min: [Double?]
+    }
+    let utc_offset_seconds: Int
+    let current: Current
+    let hourly: Hourly
+    let daily: Daily
+}
+
+private struct GeoResponse: Decodable {
+    struct Result: Decodable { let name: String; let latitude: Double; let longitude: Double }
+    let results: [Result]?
+}
+
+final class WeatherModel: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published var place = "Weather"
+    @Published var temp: Int? = nil
+    @Published var symbol = "cloud.fill"
+    @Published var condition = ""
+    @Published var high: Int? = nil
+    @Published var low: Int? = nil
+    @Published var hours: [HourForecast] = []
+    @Published var usingCurrentLocation = true
+
+    private let lm = CLLocationManager()
+    private var coord: CLLocationCoordinate2D?
+    private var timer: Timer?
+    private let defaults = UserDefaults.standard
+
+    // Fallback if location access is refused and no city was set.
+    private let fallback = (name: "Harmelen", lat: 52.0897, lon: 4.9625)
+
+    func start() {
+        lm.delegate = self
+        lm.desiredAccuracy = kCLLocationAccuracyKilometer
+        if let name = defaults.string(forKey: "manualCity"),
+           defaults.object(forKey: "manualLat") != nil {
+            usingCurrentLocation = false
+            place = name
+            coord = CLLocationCoordinate2D(latitude: defaults.double(forKey: "manualLat"),
+                                           longitude: defaults.double(forKey: "manualLon"))
+            refresh()
+        } else {
+            useCurrentLocation()
+        }
+        let t = Timer(timeInterval: 15 * 60, repeats: true) { [weak self] _ in self?.periodic() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
+                                                          name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    @objc private func wake() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.periodic() }
+    }
+
+    private func periodic() {
+        if usingCurrentLocation { requestLocation() } else { refresh() }
+    }
+
+    func useCurrentLocation() {
+        usingCurrentLocation = true
+        defaults.removeObject(forKey: "manualCity")
+        defaults.removeObject(forKey: "manualLat")
+        defaults.removeObject(forKey: "manualLon")
+        requestLocation()
+    }
+
+    private func requestLocation() {
+        switch lm.authorizationStatus {
+        case .notDetermined:
+            lm.requestWhenInUseAuthorization()
+        case .denied, .restricted:
+            applyFallback()
+        default:
+            lm.requestLocation()
+        }
+    }
+
+    private func applyFallback() {
+        if coord == nil {
+            place = fallback.name
+            coord = CLLocationCoordinate2D(latitude: fallback.lat, longitude: fallback.lon)
+        }
+        refresh()
+    }
+
+    func setCity(_ query: String, completion: @escaping (Bool) -> Void) {
+        var comps = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
+        comps.queryItems = [URLQueryItem(name: "name", value: query),
+                            URLQueryItem(name: "count", value: "1"),
+                            URLQueryItem(name: "language", value: "en")]
+        URLSession.shared.dataTask(with: comps.url!) { data, _, _ in
+            let r = data.flatMap { try? JSONDecoder().decode(GeoResponse.self, from: $0) }?.results?.first
+            DispatchQueue.main.async {
+                guard let r = r else { completion(false); return }
+                self.usingCurrentLocation = false
+                self.place = r.name
+                self.coord = CLLocationCoordinate2D(latitude: r.latitude, longitude: r.longitude)
+                self.defaults.set(r.name, forKey: "manualCity")
+                self.defaults.set(r.latitude, forKey: "manualLat")
+                self.defaults.set(r.longitude, forKey: "manualLon")
+                self.refresh()
+                completion(true)
+            }
+        }.resume()
+    }
+
+    // CLLocationManagerDelegate
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard usingCurrentLocation else { return }
+        switch manager.authorizationStatus {
+        case .notDetermined: break
+        case .denied, .restricted: applyFallback()
+        default: manager.requestLocation()
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard usingCurrentLocation, let loc = locations.last else { return }
+        coord = loc.coordinate
+        refresh()
+        CLGeocoder().reverseGeocodeLocation(loc) { [weak self] marks, _ in
+            guard let self = self, let m = marks?.first else { return }
+            let name = m.locality ?? m.subAdministrativeArea ?? m.administrativeArea ?? m.name
+            DispatchQueue.main.async { if let name = name { self.place = name } }
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        applyFallback()
+    }
+
+    func refresh() {
+        guard let c = coord else { return }
+        var comps = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
+        var items = [
+            URLQueryItem(name: "latitude", value: String(format: "%.4f", c.latitude)),
+            URLQueryItem(name: "longitude", value: String(format: "%.4f", c.longitude)),
+            URLQueryItem(name: "current", value: "temperature_2m,weather_code,is_day"),
+            URLQueryItem(name: "hourly", value: "temperature_2m,weather_code,is_day"),
+            URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min"),
+            URLQueryItem(name: "timezone", value: "auto"),
+            URLQueryItem(name: "timeformat", value: "unixtime"),
+            URLQueryItem(name: "forecast_days", value: "2"),
+        ]
+        if Locale.current.usesFahrenheit {
+            items.append(URLQueryItem(name: "temperature_unit", value: "fahrenheit"))
+        }
+        comps.queryItems = items
+        URLSession.shared.dataTask(with: comps.url!) { [weak self] data, _, _ in
+            guard let self = self, let data = data,
+                  let r = try? JSONDecoder().decode(OMResponse.self, from: data) else { return }
+            DispatchQueue.main.async { self.apply(r) }
+        }.resume()
+    }
+
+    private func apply(_ r: OMResponse) {
+        let isDay = r.current.is_day == 1
+        temp = Int(r.current.temperature_2m.rounded())
+        symbol = WeatherCode.symbol(r.current.weather_code, isDay: isDay)
+        condition = WeatherCode.text(r.current.weather_code, isDay: isDay)
+        high = r.daily.temperature_2m_max.first.flatMap { $0 }.map { Int($0.rounded()) }
+        low = r.daily.temperature_2m_min.first.flatMap { $0 }.map { Int($0.rounded()) }
+
+        let fmt = DateFormatter()
+        fmt.timeZone = TimeZone(secondsFromGMT: r.utc_offset_seconds)
+        let template = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: Locale.current) ?? "HH"
+        fmt.dateFormat = template.contains("a") ? "ha" : "HH"
+
+        let nowTs = Int(Date().timeIntervalSince1970)
+        var out: [HourForecast] = []
+        for (i, t) in r.hourly.time.enumerated() where t > nowTs {
+            guard let tv = r.hourly.temperature_2m[i], let code = r.hourly.weather_code[i] else { continue }
+            let day = (r.hourly.is_day[i] ?? 1) == 1
+            out.append(HourForecast(id: t, label: fmt.string(from: Date(timeIntervalSince1970: TimeInterval(t))),
+                                    symbol: WeatherCode.symbol(code, isDay: day), temp: Int(tv.rounded())))
+            if out.count == 6 { break }
+        }
+        hours = out
+    }
+}
+
+extension Locale {
+    var usesFahrenheit: Bool {
+        if #available(macOS 13, *) {
+            return measurementSystem == .us
+        }
+        return !usesMetricSystem
+    }
+}
