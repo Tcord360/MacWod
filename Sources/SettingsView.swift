@@ -5,6 +5,7 @@ struct SettingsView: View {
     @ObservedObject var s = AppSettings.shared
     @ObservedObject var weather: WeatherModel
     @ObservedObject var state: AppState
+    @ObservedObject var updater = Updater.shared
 
     @State private var city = ""
     @State private var cityError = false
@@ -102,6 +103,23 @@ struct SettingsView: View {
                 Text("With the menu bar icon hidden, open MacWod again (from Applications, Launchpad or Spotlight) to get back to Settings.")
             }
 
+            Section("Updates") {
+                HStack {
+                    Text("Version \(updater.currentVersion)")
+                    Spacer()
+                    updateStatus
+                }
+                HStack {
+                    Button("Check for Updates") { updater.check() }
+                        .disabled(updater.isBusy)
+                    if case .available(let b) = updater.status {
+                        Button("Update to Build \(b)") { updater.install() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                Toggle("Check for updates automatically", isOn: $updater.autoCheck)
+            }
+
             Section {
                 HStack {
                     Spacer()
@@ -110,10 +128,22 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 640)
+        .frame(width: 460, height: 700)
         .onAppear {
             city = weather.usingCurrentLocation ? "" : weather.place
             if #available(macOS 13, *) { openAtLogin = SMAppService.mainApp.status == .enabled }
+        }
+    }
+
+    @ViewBuilder private var updateStatus: some View {
+        switch updater.status {
+        case .idle: EmptyView()
+        case .checking: HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Checking…") }.foregroundColor(.secondary)
+        case .upToDate: Label("Up to date", systemImage: "checkmark.circle.fill").foregroundColor(.green)
+        case .available(let b): Label("Build \(b) available", systemImage: "arrow.down.circle.fill").foregroundColor(.accentColor)
+        case .downloading: HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Downloading…") }.foregroundColor(.secondary)
+        case .installing: HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Installing…") }.foregroundColor(.secondary)
+        case .failed(let msg): Text(msg).foregroundColor(.red).font(.caption).multilineTextAlignment(.trailing)
         }
     }
 

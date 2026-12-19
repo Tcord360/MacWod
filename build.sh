@@ -16,6 +16,10 @@ for arch in arm64 x86_64; do
 done
 lipo -create build/MacWod-arm64 build/MacWod-x86_64 -output "$APP/Contents/MacOS/MacWod"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+BUILD="${BUILD_NUMBER:-0}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.$BUILD" "$APP/Contents/Info.plist"
+echo "==> Version 1.0.$BUILD (build $BUILD)"
 
 echo "==> Icon"
 xcrun swift Scripts/make_icon.swift build/AppIcon.iconset

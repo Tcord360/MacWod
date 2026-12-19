@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         updateStatusItem()
         for k in WidgetKind.allCases where settings.isVisible(k) { buildWindow(k) }
         observeSettings()
+        Updater.shared.startAutomaticChecks()
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -109,15 +110,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             settings.$cornerRadius.map { _ in () }.eraseToAnyPublisher()
         )
         .dropFirst(3)
-        .receive(on: RunLoop.main)
+        .receive(on: DispatchQueue.main)
         .sink { [weak self] in self?.reapplyGlass() }
         .store(in: &bag)
 
         // Turning "keep clear" off can't be undone live on an existing view, so rebuild.
-        settings.$keepGlassActive.dropFirst().receive(on: RunLoop.main)
+        settings.$keepGlassActive.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.rebuildAll() }.store(in: &bag)
 
-        settings.$showMenuBarIcon.dropFirst().receive(on: RunLoop.main)
+        settings.$showMenuBarIcon.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateStatusItem() }.store(in: &bag)
 
         for k in WidgetKind.allCases {
@@ -127,15 +128,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             case .battery: pub = settings.$showBattery
             case .weather: pub = settings.$showWeather
             }
-            pub.dropFirst().receive(on: RunLoop.main).sink { [weak self] show in
+            pub.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] show in
                 guard let self = self else { return }
                 if show { if self.windows[k] == nil { self.buildWindow(k) } } else { self.removeWindow(k) }
             }.store(in: &bag)
         }
 
-        state.$editMode.dropFirst().receive(on: RunLoop.main)
+        state.$editMode.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] on in self?.applyEditMode(on) }.store(in: &bag)
-        state.$resetPositionsRequest.dropFirst().receive(on: RunLoop.main)
+        state.$resetPositionsRequest.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.resetPositions() }.store(in: &bag)
     }
 
@@ -163,6 +164,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(item(state.editMode ? "Done Editing" : "Edit Widget Positions", #selector(toggleEdit), "e"))
         menu.addItem(item("Refresh Weather", #selector(refreshWeather), "r"))
         menu.addItem(.separator())
+        if case .available(let b) = Updater.shared.status {
+            menu.addItem(item("Install Update (build \(b))…", #selector(installUpdate)))
+        } else {
+            menu.addItem(item("Check for Updates…", #selector(checkUpdates)))
+        }
         menu.addItem(item("Hide Menu Bar Icon", #selector(hideIcon)))
         menu.addItem(item("Quit MacWod", #selector(quit), "q"))
     }
@@ -308,6 +314,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     // MARK: Actions
+
+    @objc private func installUpdate() { Updater.shared.install() }
+
+    @objc private func checkUpdates() {
+        openSettings()
+        Updater.shared.check()
+    }
 
     @objc private func toggleEdit() { state.editMode.toggle() }
     @objc private func refreshWeather() { weather.refresh() }
