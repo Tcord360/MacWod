@@ -15,6 +15,26 @@ extension View {
     func clearStyle() -> some View { modifier(ClearText()) }
 }
 
+// MARK: - Scaling
+
+/// Lays a widget out at "design" size (the shorter side is always 165 pt, like a small
+/// widget) and scales it to the real window size, so resizing scales everything evenly
+/// while the longer side gets extra room.
+struct ScaledWidget<Content: View>: View {
+    let content: (CGSize) -> Content
+
+    var body: some View {
+        GeometryReader { geo in
+            let s = max(0.4, min(geo.size.width, geo.size.height) / 165)
+            let design = CGSize(width: geo.size.width / s, height: geo.size.height / s)
+            content(design)
+                .frame(width: design.width, height: design.height)
+                .scaleEffect(s, anchor: .topLeading)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }
+    }
+}
+
 // MARK: - Calendar
 
 struct CalendarWidgetView: View {
@@ -143,6 +163,10 @@ struct BatteryWidgetView: View {
 
 struct WeatherWidgetView: View {
     @ObservedObject var weather: WeatherModel
+    var designWidth: CGFloat = 345
+
+    private var hourCount: Int { min(6, max(3, Int((designWidth - 30) / 52))) }
+    private var compact: Bool { designWidth < 250 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -168,9 +192,11 @@ struct WeatherWidgetView: View {
                         .font(.system(size: 15))
                         .foregroundColor(primary)
                         .padding(.bottom, 8)
-                    Text(weather.condition)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(primary)
+                    if !compact {
+                        Text(weather.condition)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(primary)
+                    }
                     if let h = weather.high, let l = weather.low {
                         Text("H:\(h)° L:\(l)°")
                             .font(.system(size: 12, weight: .semibold))
@@ -183,7 +209,7 @@ struct WeatherWidgetView: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 0) {
-                ForEach(weather.hours) { h in
+                ForEach(Array(weather.hours.prefix(hourCount))) { h in
                     VStack(spacing: 5) {
                         Text(h.label)
                             .font(.system(size: 11, weight: .semibold))

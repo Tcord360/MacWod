@@ -14,47 +14,15 @@ enum WidgetKind: String, CaseIterable {
         case .weather: return NSSize(width: Self.small * 2 + Self.gap, height: Self.small)
         }
     }
-}
 
-/// Transparent overlay that lets you drag a widget around while in edit mode.
-final class DragOverlay: NSView {
-    var onDragEnd: (() -> Void)?
-    private var startMouse = NSPoint.zero
-    private var startOrigin = NSPoint.zero
-    private let grid: CGFloat = 5
-
-    override func draw(_ dirtyRect: NSRect) {
-        let r = CGFloat(AppSettings.shared.cornerRadius) - 1.5
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: r, yRadius: r)
-        path.lineWidth = 2
-        path.setLineDash([6, 4], count: 2, phase: 0)
-        NSColor.white.withAlphaComponent(0.8).setStroke()
-        path.stroke()
+    /// Default grid slot: (col, row, cols, rows)
+    var defaultSlot: (Int, Int, Int, Int) {
+        switch self {
+        case .calendar: return (0, 0, 1, 1)
+        case .battery: return (1, 0, 1, 1)
+        case .weather: return (0, 1, 2, 1)
+        }
     }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        startMouse = NSEvent.mouseLocation
-        startOrigin = window?.frame.origin ?? .zero
-        NSCursor.closedHand.push()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let w = window else { return }
-        let m = NSEvent.mouseLocation
-        var o = NSPoint(x: startOrigin.x + m.x - startMouse.x, y: startOrigin.y + m.y - startMouse.y)
-        o.x = (o.x / grid).rounded() * grid
-        o.y = (o.y / grid).rounded() * grid
-        w.setFrameOrigin(o)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        NSCursor.pop()
-        onDragEnd?()
-    }
-
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
@@ -63,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var glassViews: [WidgetKind: NSView] = [:]
     private var overlays: [WidgetKind: DragOverlay] = [:]
     private var settingsWindow: NSWindow?
+    private let ghost = GhostWindow()
 
     private let clock = ClockModel()
     private let battery = BatteryModel()
@@ -161,7 +130,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.removeAllItems()
         menu.addItem(item("Settings…", #selector(openSettings), ","))
         menu.addItem(.separator())
-        menu.addItem(item(state.editMode ? "Done Editing" : "Edit Widget Positions", #selector(toggleEdit), "e"))
+        menu.addItem(item(state.editMode ? "Done Editing" : "Edit Widgets", #selector(toggleEdit), "e"))
+        let free = item("Free Edit (Ignore Grid)", #selector(toggleFree), "f")
+        free.state = settings.freeEdit ? .on : .off
+        menu.addItem(free)
         menu.addItem(item("Refresh Weather", #selector(refreshWeather), "r"))
         menu.addItem(.separator())
         if case .available(let b) = Updater.shared.status {
@@ -213,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private func buildWindow(_ k: WidgetKind) {
-        let frame = NSRect(origin: savedOrigin(k) ?? defaultOrigin(k), size: k.size)
+        let frame = savedFrame(k) ?? defaultFrame(k)
         let w = WidgetWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         w.isOpaque = false
         w.backgroundColor = .clear
@@ -226,12 +198,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         let content: NSView
         switch k {
-        case .calendar: content = NSHostingView(rootView: CalendarWidgetView(clock: clock))
-        case .battery: content = NSHostingView(rootView: BatteryWidgetView(battery: battery))
-        case .weather: content = NSHostingView(rootView: WeatherWidgetView(weather: weather))
+        case .calendar:
+            content = NSHostingView(rootView: ScaledWidget { _ in CalendarWidgetView(clock: self.clock) })
+        case .battery:
+            content = NSHostingView(rootView: ScaledWidget { _ in BatteryWidgetView(battery: self.battery) })
+        case .weather:
+            content = NSHostingView(rootView: ScaledWidget { size in
+                WeatherWidgetView(weather: self.weather, designWidth: size.width) })
         }
 
-        let container = NSView(frame: NSRect(origin: .zero, size: k.size))
+        let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
         let glass = Glass.make(content: content)
         glass.frame = container.bounds
         glass.autoresizingMask = [.width, .height]
@@ -240,9 +216,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let overlay = DragOverlay(frame: container.bounds)
         overlay.autoresizingMask = [.width, .height]
         overlay.isHidden = !state.editMode
-        overlay.onDragEnd = { [weak self, weak w] in
+        overlay.onChanged = { [weak self, weak w] f, _ in
             guard let self = self, let w = w else { return }
-            self.saveOrigin(k, w.frame.origin)
+            if self.settings.freeEdit { self.ghost.hide() } else { self.ghost.show(Grid.snap(f), below: w) }
+        }
+        overlay.onEnded = { [weak self, weak w] f, _ in
+            guard let self = self, let w = w else { return }
+            self.ghost.hide()
+            if self.settings.freeEdit {
+                self.saveFrame(k, f, free: true)
+            } else {
+                let target = Grid.snap(f)
+                animateWindow(w, to: target)
+                self.saveFrame(k, target, free: false)
+            }
         }
         container.addSubview(overlay)
 
@@ -275,29 +262,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         for (_, o) in overlays { o.needsDisplay = true }
     }
 
-    private func defaultOrigin(_ k: WidgetKind) -> NSPoint {
-        let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let left = vf.minX + 20
-        let topRowY = vf.maxY - 20 - WidgetKind.small
-        switch k {
-        case .calendar: return NSPoint(x: left, y: topRowY)
-        case .battery: return NSPoint(x: left + WidgetKind.small + WidgetKind.gap, y: topRowY)
-        case .weather: return NSPoint(x: left, y: topRowY - WidgetKind.gap - WidgetKind.small)
+    private func defaultFrame(_ k: WidgetKind) -> NSRect {
+        let (c, r, cs, rs) = k.defaultSlot
+        return Grid.frame(col: c, row: r, cols: cs, rows: rs)
+    }
+
+    private func onScreen(_ r: NSRect) -> Bool {
+        NSScreen.screens.contains(where: { $0.frame.intersects(r) })
+    }
+
+    private func savedFrame(_ k: WidgetKind) -> NSRect? {
+        if let s = defaults.string(forKey: "frame.\(k.rawValue)") {
+            let r = NSRectFromString(s)
+            if r.width >= 50, r.height >= 50, onScreen(r) { return r }
         }
+        // Older versions saved only the position.
+        if let s = defaults.string(forKey: "origin.\(k.rawValue)") {
+            let r = NSRect(origin: NSPointFromString(s), size: k.size)
+            if onScreen(r) { return r }
+        }
+        return nil
     }
 
-    private func savedOrigin(_ k: WidgetKind) -> NSPoint? {
-        guard let s = defaults.string(forKey: "origin.\(k.rawValue)") else { return nil }
-        let p = NSPointFromString(s)
-        let r = NSRect(origin: p, size: k.size)
-        return NSScreen.screens.contains(where: { $0.frame.intersects(r) }) ? p : nil
-    }
-
-    private func saveOrigin(_ k: WidgetKind, _ p: NSPoint) {
-        defaults.set(NSStringFromPoint(p), forKey: "origin.\(k.rawValue)")
+    private func saveFrame(_ k: WidgetKind, _ r: NSRect, free: Bool) {
+        defaults.set(NSStringFromRect(r), forKey: "frame.\(k.rawValue)")
+        defaults.set(free, forKey: "free.\(k.rawValue)")
+        defaults.removeObject(forKey: "origin.\(k.rawValue)")
     }
 
     private func applyEditMode(_ on: Bool) {
+        if !on { ghost.hide() }
         for (k, w) in windows {
             w.level = on ? editLevel : normalLevel
             w.ignoresMouseEvents = !on
@@ -309,7 +303,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func resetPositions() {
         for k in WidgetKind.allCases {
             defaults.removeObject(forKey: "origin.\(k.rawValue)")
-            windows[k]?.setFrameOrigin(defaultOrigin(k))
+            defaults.removeObject(forKey: "frame.\(k.rawValue)")
+            defaults.removeObject(forKey: "free.\(k.rawValue)")
+            if let w = windows[k] { animateWindow(w, to: defaultFrame(k), duration: 0.45) }
         }
     }
 
@@ -323,6 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func toggleEdit() { state.editMode.toggle() }
+    @objc private func toggleFree() { settings.freeEdit.toggle() }
     @objc private func refreshWeather() { weather.refresh() }
     @objc private func hideIcon() {
         NSApp.activate(ignoringOtherApps: true)
@@ -336,8 +333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc private func quit() { NSApp.terminate(nil) }
 
     @objc private func screensChanged() {
-        for (k, w) in windows where !NSScreen.screens.contains(where: { $0.frame.intersects(w.frame) }) {
-            w.setFrameOrigin(defaultOrigin(k))
+        for (k, w) in windows where !onScreen(w.frame) {
+            w.setFrame(defaultFrame(k), display: true)
         }
     }
 }

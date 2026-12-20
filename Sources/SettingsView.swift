@@ -55,15 +55,20 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Widgets") {
+            Section {
                 Toggle("Calendar", isOn: $s.showCalendar)
                 Toggle("Battery", isOn: $s.showBattery)
                 Toggle("Weather", isOn: $s.showWeather)
                 HStack {
-                    Button(state.editMode ? "Done Editing" : "Edit Widget Positions") { state.editMode.toggle() }
+                    Button(state.editMode ? "Done Editing" : "Edit Widgets") { state.editMode.toggle() }
                         .keyboardShortcut("e")
-                    Button("Reset Positions") { state.resetPositionsRequest += 1 }
+                    Button("Reset Layout") { state.resetPositionsRequest += 1 }
                 }
+                Toggle("Free edit (ignore the grid)", isOn: $s.freeEdit)
+            } header: {
+                Text("Widgets")
+            } footer: {
+                Text("In edit mode, drag a widget to move it and drag its bottom-right corner to resize it. Widgets snap to Apple's widget grid unless Free edit is on. Widgets you place freely stay where they are until you move them again with Free edit off.")
             }
 
             Section("Weather") {

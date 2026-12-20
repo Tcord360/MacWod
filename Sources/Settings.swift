@@ -28,6 +28,8 @@ final class AppSettings: ObservableObject {
     @Published var cornerRadius: Double { didSet { d.set(cornerRadius, forKey: "cornerRadius") } }
     @Published var textShadow: Bool { didSet { d.set(textShadow, forKey: "textShadow") } }
 
+    /// Edit without snapping to the widget grid.
+    @Published var freeEdit: Bool { didSet { d.set(freeEdit, forKey: "freeEdit") } }
     @Published var showMenuBarIcon: Bool { didSet { d.set(showMenuBarIcon, forKey: "showMenuBarIcon") } }
     @Published var showCalendar: Bool { didSet { d.set(showCalendar, forKey: "show.calendar") } }
     @Published var showBattery: Bool { didSet { d.set(showBattery, forKey: "show.battery") } }
@@ -39,6 +41,7 @@ final class AppSettings: ObservableObject {
         tint = d.object(forKey: "tint") as? Double ?? 0
         cornerRadius = d.object(forKey: "cornerRadius") as? Double ?? 24
         textShadow = d.object(forKey: "textShadow") as? Bool ?? true
+        freeEdit = d.bool(forKey: "freeEdit")
         showMenuBarIcon = d.object(forKey: "showMenuBarIcon") as? Bool ?? true
         showCalendar = d.object(forKey: "show.calendar") as? Bool ?? true
         showBattery = d.object(forKey: "show.battery") as? Bool ?? true
