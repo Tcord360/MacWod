@@ -143,7 +143,7 @@ private struct GalleryView: View {
                 .padding(.bottom, 8)
             }
 
-            Text("Drag a widget onto your desktop, or click to add it. Drag a widget back here to remove it.")
+            Text("Drag a widget onto your desktop or click to add it (as many as you like). Drag one back here to remove it.")
                 .font(.system(size: 11))
                 .foregroundColor(.white.opacity(0.6))
                 .fixedSize(horizontal: false, vertical: true)
@@ -189,7 +189,7 @@ private struct GalleryView: View {
     }
 
     private func item(_ k: WidgetKind) -> some View {
-        let onDesktop = s.isVisible(k)
+        let count = s.count(k)
         let size = previewSize(k)
         let w = max(size.width, 60)
         return VStack(spacing: 6) {
@@ -198,11 +198,14 @@ private struct GalleryView: View {
                 .frame(width: w)
                 .allowsHitTesting(false)
                 .overlay(alignment: .topTrailing) {
-                    if onDesktop {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 16))
-                            .foregroundColor(.white)
-                            .padding(6)
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 5)
+                            .frame(minWidth: 17, minHeight: 17)
+                            .background(Capsule().fill(Color.white))
+                            .offset(x: 4, y: -4)
                     }
                 }
             Text(k.title)
@@ -211,14 +214,13 @@ private struct GalleryView: View {
                 .lineLimit(1)
                 .frame(width: w)
         }
-        .opacity(onDesktop ? 0.4 : 1)
         .contentShape(Rectangle())
-        .onTapGesture { if !onDesktop { actions.click(k) } }
+        .onTapGesture { actions.click(k) }
         .gesture(
             DragGesture(minimumDistance: 4, coordinateSpace: .global)
-                .onChanged { _ in if !onDesktop || state.draggingFromGallery == k { actions.dragChanged(k) } }
-                .onEnded { _ in if state.draggingFromGallery == k { actions.dragEnded(k) } }
+                .onChanged { _ in actions.dragChanged(k) }
+                .onEnded { _ in actions.dragEnded(k) }
         )
-        .help(onDesktop ? "Already on your desktop" : "Drag onto the desktop or click to add")
+        .help(count > 0 ? "\(count) on your desktop. Drag or click to add another." : "Drag onto the desktop or click to add")
     }
 }

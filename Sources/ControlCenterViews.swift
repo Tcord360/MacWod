@@ -254,6 +254,7 @@ struct ConnItem {
 
 /// Routes every Control Center widget kind to its view.
 struct ControlCenterContent: View {
+    let id: String
     let kind: WidgetKind
     let size: CGSize
     let s: CGFloat
@@ -262,14 +263,14 @@ struct ControlCenterContent: View {
 
     var body: some View {
         switch kind {
-        case .connectivity: ConnectivityStyled(size: size, s: s)
-        case .nowPlaying: NowPlayingStyled(size: size, s: s)
-        case .sliders: SlidersStyled(size: size, s: s)
-        case .toggles: TogglesStyled(size: size, s: s)
+        case .connectivity: ConnectivityStyled(id: id, size: size, s: s)
+        case .nowPlaying: NowPlayingStyled(id: id, size: size, s: s)
+        case .sliders: SlidersStyled(id: id, size: size, s: s)
+        case .toggles: TogglesStyled(id: id, size: size, s: s)
         case .wifi, .bluetooth, .airdrop:
             let item = ConnItem.make(kind, c)
             Group {
-                if settings.style(kind) == "icon" {
+                if settings.style(id, kind) == "icon" {
                     CCCircleButton(s: s, size: min(size.width, size.height), glyph: item.glyph, on: item.on, action: item.action)
                 } else {
                     CCPill(s: s, width: size.width, height: size.height, glyph: item.glyph,
@@ -277,7 +278,7 @@ struct ControlCenterContent: View {
                 }
             }
             .frame(width: size.width * s, height: size.height * s)
-            .id(settings.style(kind))
+            .id(settings.style(id, kind))
             .transition(.opacity)
         case .display:
             SliderModule(s: s, width: size.width, height: size.height, kind: .display)

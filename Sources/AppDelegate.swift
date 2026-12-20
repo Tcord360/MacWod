@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 
-enum WidgetKind: String, CaseIterable {
+enum WidgetKind: String, CaseIterable, Codable {
     // Classic widgets
     case calendar, battery, weather
     // Control Center groups
@@ -84,9 +84,11 @@ enum WidgetKind: String, CaseIterable {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
-    private var windows: [WidgetKind: WidgetWindow] = [:]
-    private var glassViews: [WidgetKind: NSView] = [:]
-    private var overlays: [WidgetKind: DragOverlay] = [:]
+    // Everything is keyed by widget instance id, so the same kind can be on the desktop many times.
+    private var windows: [String: WidgetWindow] = [:]
+    private var glassViews: [String: NSView] = [:]
+    private var overlays: [String: DragOverlay] = [:]
+    private var kinds: [String: WidgetKind] = [:]
     private var settingsWindow: NSWindow?
     private let ghost = GhostCanvas()
 
@@ -99,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var bag = Set<AnyCancellable>()
     private var gallery: GalleryPanel?
     private var galleryDragOffset = NSPoint.zero
+    private var galleryDragID: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Layout v2: the Wi-Fi group got Apple's taller proportions; drop its old saved size.
@@ -111,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         weather.start()
         SystemControls.shared.start()
         updateStatusItem()
-        for k in WidgetKind.allCases where settings.isVisible(k) { buildWindow(k) }
+        for inst in settings.instances { buildWindow(inst) }
         observeSettings()
         Updater.shared.startAutomaticChecks()
 
@@ -156,13 +159,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         settings.$showMenuBarIcon.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateStatusItem() }.store(in: &bag)
 
-        settings.$visible.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] vis in
+        // Keep the windows in step with the list of widgets (e.g. toggles in Settings).
+        settings.$instances.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] list in
             guard let self = self else { return }
-            for k in WidgetKind.allCases {
-                let show = vis.contains(k.rawValue)
-                if show, self.windows[k] == nil { self.buildWindow(k) }
-                if !show, self.windows[k] != nil { self.removeWindow(k) }
-            }
+            let ids = Set(list.map { $0.id })
+            for inst in list where self.windows[inst.id] == nil { self.buildWindow(inst) }
+            for id in self.windows.keys where !ids.contains(id) { self.removeWindow(id) }
         }.store(in: &bag)
 
         state.$editMode.dropFirst().receive(on: DispatchQueue.main)
@@ -254,53 +256,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     // MARK: Widget windows
 
-    private var normalLevel: NSWindow.Level {
-        // Just above the wallpaper, below Finder's desktop icons, like system widgets.
-        NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
-    }
-
     private var editLevel: NSWindow.Level {
         NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 3)
     }
 
     /// Widgets sit just above the desktop icons so they can be clicked and right-clicked.
-    private func level(for k: WidgetKind, editing: Bool) -> NSWindow.Level {
+    private func level(editing: Bool) -> NSWindow.Level {
         editing ? editLevel : NSWindow.Level(rawValue: editLevel.rawValue - 2)
     }
 
     /// The live widget content (also used, smaller, for the gallery previews).
-    private func widgetContent(_ k: WidgetKind) -> AnyView {
+    private func widgetContent(_ id: String, _ k: WidgetKind) -> AnyView {
         switch k {
         case .calendar:
-            return AnyView(ScaledWidget { _ in CalendarStyled(clock: self.clock) })
+            return AnyView(ScaledWidget { _ in CalendarStyled(id: id, clock: self.clock) })
         case .battery:
-            return AnyView(ScaledWidget { size in BatterySwitcher(battery: self.battery, size: size) })
+            return AnyView(ScaledWidget { size in BatterySwitcher(id: id, battery: self.battery, size: size) })
         case .weather:
-            return AnyView(ScaledWidget { size in WeatherStyled(weather: self.weather, designWidth: size.width) })
+            return AnyView(ScaledWidget { size in WeatherStyled(id: id, weather: self.weather, designWidth: size.width) })
         default:
-            return AnyView(RealScaled(base: k.baseSize) { size, s in ControlCenterContent(kind: k, size: size, s: s) })
+            return AnyView(RealScaled(base: k.baseSize) { size, s in ControlCenterContent(id: id, kind: k, size: size, s: s) })
         }
     }
 
     private func galleryPreview(_ k: WidgetKind) -> AnyView {
-        if k.isControlCenter { return widgetContent(k) }
-        return AnyView(widgetContent(k).background(GlassPlate(radius: 24 * Gallery.scale, controlCenter: false)))
+        let id = "preview.\(k.rawValue)"
+        if k.isControlCenter { return widgetContent(id, k) }
+        return AnyView(widgetContent(id, k).background(GlassPlate(radius: 24 * Gallery.scale, controlCenter: false)))
     }
 
-    private func buildWindow(_ k: WidgetKind, frame given: NSRect? = nil) {
-        let frame = given ?? savedFrame(k) ?? defaultFrame(k)
+    private func buildWindow(_ inst: WidgetInstance, frame given: NSRect? = nil) {
+        let id = inst.id, k = inst.kind
+        let frame = given ?? savedFrame(id, k) ?? defaultFrame(k)
         let w = WidgetWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         w.isOpaque = false
         w.backgroundColor = .clear
         w.hasShadow = false
-        w.level = level(for: k, editing: state.editMode)
+        w.level = level(editing: state.editMode)
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
         w.ignoresMouseEvents = false
         w.isReleasedWhenClosed = false
         w.appearance = NSAppearance(named: .darkAqua)
 
-        let host = ClickHostingView(rootView: widgetContent(k))
-        host.menuProvider = { [weak self] in self?.contextMenu(k) }
+        let host = ClickHostingView(rootView: widgetContent(id, k))
+        host.menuProvider = { [weak self] in self?.contextMenu(id) }
         let content: NSView = host
 
         let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
@@ -314,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             glass.frame = container.bounds
             glass.autoresizingMask = [.width, .height]
             container.addSubview(glass)
-            glassViews[k] = glass
+            glassViews[id] = glass
         }
 
         let overlay = DragOverlay(frame: container.bounds)
@@ -326,36 +325,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         overlay.onEnded = { [weak self, weak w] f, mode in
             guard let self = self, let w = w else { return }
-            self.finishDrop(k, w, f, allowRemove: mode == .move)
+            self.finishDrop(id, k, w, f, allowRemove: mode == .move)
         }
         overlay.minSize = Grid.freeMin(fine: k.isFine)
-        overlay.onRemove = { [weak self] in self?.removeWidget(k) }
+        overlay.onRemove = { [weak self] in self?.removeWidget(id) }
         if k.styles.count > 1 {
-            overlay.onStyle = { [weak self] button in self?.showStyleMenu(k, from: button) }
+            overlay.onStyle = { [weak self] button in self?.showStyleMenu(id, from: button) }
         }
         container.addSubview(overlay)
 
         w.contentView = container
         w.orderFront(nil)
-        windows[k] = w
-        overlays[k] = overlay
+        windows[id] = w
+        overlays[id] = overlay
+        kinds[id] = k
 
         // Re-assert once the view is on screen (AppKit can set the subdued state while attaching).
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.reapplyGlass() }
     }
 
-    private func removeWindow(_ k: WidgetKind) {
-        windows[k]?.orderOut(nil)
-        windows[k] = nil
-        glassViews[k] = nil
-        overlays[k] = nil
+    private func removeWindow(_ id: String) {
+        windows[id]?.orderOut(nil)
+        windows[id] = nil
+        glassViews[id] = nil
+        overlays[id] = nil
+        kinds[id] = nil
     }
 
     private func rebuildAll() {
-        for k in WidgetKind.allCases {
-            removeWindow(k)
-            if settings.isVisible(k) { buildWindow(k) }
-        }
+        for id in Array(windows.keys) { removeWindow(id) }
+        for inst in settings.instances { buildWindow(inst) }
     }
 
     @objc private func reapplyGlass() {
@@ -372,42 +371,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         NSScreen.screens.contains(where: { $0.frame.intersects(r) })
     }
 
-    private func savedFrame(_ k: WidgetKind) -> NSRect? {
-        if let s = defaults.string(forKey: "frame.\(k.rawValue)") {
+    private func savedFrame(_ id: String, _ k: WidgetKind) -> NSRect? {
+        if let s = defaults.string(forKey: "frame.\(id)") {
             let r = NSRectFromString(s)
-            if r.width >= 50, r.height >= 50, onScreen(r) { return r }
+            if r.width >= 40, r.height >= 40, onScreen(r) { return r }
         }
         // Older versions saved only the position.
-        if let s = defaults.string(forKey: "origin.\(k.rawValue)") {
+        if let s = defaults.string(forKey: "origin.\(id)") {
             let r = NSRect(origin: NSPointFromString(s), size: k.size)
             if onScreen(r) { return r }
         }
         return nil
     }
 
-    private func saveFrame(_ k: WidgetKind, _ r: NSRect, free: Bool) {
-        defaults.set(NSStringFromRect(r), forKey: "frame.\(k.rawValue)")
-        defaults.set(free, forKey: "free.\(k.rawValue)")
-        defaults.removeObject(forKey: "origin.\(k.rawValue)")
+    private func saveFrame(_ id: String, _ r: NSRect, free: Bool) {
+        defaults.set(NSStringFromRect(r), forKey: "frame.\(id)")
+        defaults.set(free, forKey: "free.\(id)")
+        defaults.removeObject(forKey: "origin.\(id)")
+    }
+
+    private func forgetFrame(_ id: String) {
+        for prefix in ["frame.", "free.", "origin."] { defaults.removeObject(forKey: prefix + id) }
     }
 
     private func applyEditMode(_ on: Bool) {
         if on { ghost.prepare(level: editLevel) } else { ghost.teardown() }
         if on { showGallery() } else { gallery?.hide() }
-        for (k, w) in windows {
-            w.level = level(for: k, editing: on)
-            w.ignoresMouseEvents = false
-            overlays[k]?.isHidden = !on
+        for (id, w) in windows {
+            w.level = level(editing: on)
+            overlays[id]?.isHidden = !on
             if let cv = w.contentView { w.invalidateCursorRects(for: cv) }
         }
     }
 
     private func resetPositions() {
-        for k in WidgetKind.allCases {
-            defaults.removeObject(forKey: "origin.\(k.rawValue)")
-            defaults.removeObject(forKey: "frame.\(k.rawValue)")
-            defaults.removeObject(forKey: "free.\(k.rawValue)")
-            if let w = windows[k] { animateWindow(w, to: defaultFrame(k), duration: 0.45) }
+        for (id, w) in windows {
+            forgetFrame(id)
+            if let k = kinds[id] { animateWindow(w, to: defaultFrame(k), duration: 0.45) }
         }
     }
 
@@ -438,31 +438,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if settings.freeEdit { ghost.hide() } else { ghost.show(Grid.snap(f, fine: k.isFine)) }
     }
 
-    private func finishDrop(_ k: WidgetKind, _ w: NSWindow, _ f: NSRect, allowRemove: Bool) {
+    private func finishDrop(_ id: String, _ k: WidgetKind, _ w: NSWindow, _ f: NSRect, allowRemove: Bool) {
         ghost.hide()
-        if allowRemove && isOverGallery() { removeWidget(k); return }
+        if allowRemove && isOverGallery() { removeWidget(id); return }
         w.alphaValue = 1
         if settings.freeEdit {
-            saveFrame(k, f, free: true)
+            saveFrame(id, f, free: true)
         } else {
             let target = Grid.snap(f, fine: k.isFine)
             animateWindow(w, to: target)
-            saveFrame(k, target, free: false)
+            saveFrame(id, target, free: false)
         }
     }
 
+    /// Dragging out of the gallery always makes a new copy, so the same widget can be added many times.
     private func galleryDragChanged(_ k: WidgetKind) {
         let m = NSEvent.mouseLocation
-        if state.draggingFromGallery != k {
-            guard windows[k] == nil else { return }
+        if state.draggingFromGallery != k || galleryDragID == nil {
             state.draggingFromGallery = k
-            let size = savedFrame(k)?.size ?? defaultFrame(k).size
+            let inst = settings.newInstance(k)
+            galleryDragID = inst.id
+            let size = defaultFrame(k).size
             galleryDragOffset = NSPoint(x: size.width / 2, y: size.height / 2)
-            buildWindow(k, frame: NSRect(x: m.x - size.width / 2, y: m.y - size.height / 2,
-                                         width: size.width, height: size.height))
-            settings.setVisible(k, true)
+            buildWindow(inst, frame: NSRect(x: m.x - size.width / 2, y: m.y - size.height / 2,
+                                            width: size.width, height: size.height))
+            settings.instances.append(inst)
         }
-        guard let w = windows[k] else { return }
+        guard let id = galleryDragID, let w = windows[id] else { return }
         let f = NSRect(origin: NSPoint(x: m.x - galleryDragOffset.x, y: m.y - galleryDragOffset.y), size: w.frame.size)
         w.setFrame(f, display: true)
         dropFeedback(k, w, f, allowRemove: true)
@@ -470,13 +472,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func galleryDragEnded(_ k: WidgetKind) {
         state.draggingFromGallery = nil
-        guard let w = windows[k] else { return }
-        finishDrop(k, w, w.frame, allowRemove: true)
+        guard let id = galleryDragID else { return }
+        galleryDragID = nil
+        guard let w = windows[id] else { return }
+        finishDrop(id, k, w, w.frame, allowRemove: true)
     }
 
-    /// Click in the gallery: pop the widget into the first free grid slot.
+    /// Click in the gallery: pop a new copy into the first free grid slot.
     private func addToFreeSpot(_ k: WidgetKind) {
-        guard windows[k] == nil else { return }
         let (_, _, cols, rows) = k.defaultSlot
         let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
         var target = defaultFrame(k)
@@ -489,21 +492,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 if !blocked { target = f; break search }
             }
         }
+        let inst = settings.newInstance(k)
         let start = target.insetBy(dx: target.width * 0.08, dy: target.height * 0.08)
-        buildWindow(k, frame: start)
-        settings.setVisible(k, true)
-        if let w = windows[k] {
+        buildWindow(inst, frame: start)
+        settings.instances.append(inst)
+        if let w = windows[inst.id] {
             w.alphaValue = 0
             animateWindow(w, to: target, duration: 0.3)
             NSAnimationContext.runAnimationGroup { c in c.duration = 0.25; w.animator().alphaValue = 1 }
         }
-        saveFrame(k, target, free: false)
+        saveFrame(inst.id, target, free: false)
     }
 
     /// Shrink-and-fade, then take it off the desktop.
-    private func removeWidget(_ k: WidgetKind) {
-        guard let w = windows[k] else { settings.setVisible(k, false); return }
-        overlays[k]?.isHidden = true
+    private func removeWidget(_ id: String) {
+        guard let w = windows[id] else { settings.removeInstance(id); return }
+        overlays[id]?.isHidden = true
         let f = w.frame
         animateWindow(w, to: f.insetBy(dx: f.width * 0.25, dy: f.height * 0.25), duration: 0.22)
         NSAnimationContext.runAnimationGroup({ c in
@@ -512,14 +516,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }, completionHandler: { [weak self] in
             guard let self = self else { return }
             WindowAnimator.shared.cancel(w)
-            self.removeWindow(k)
-            self.settings.setVisible(k, false)
+            self.removeWindow(id)
+            self.forgetFrame(id)
+            self.settings.removeInstance(id)
         })
     }
 
+    private func styleItems(_ id: String, _ k: WidgetKind) -> [NSMenuItem] {
+        k.styles.map { st in
+            let i = NSMenuItem(title: st.name, action: #selector(pickStyle(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = [id, st.id]
+            i.state = settings.style(id, k) == st.id ? .on : .off
+            return i
+        }
+    }
+
     /// Right-click menu on a widget (outside edit mode).
-    private func contextMenu(_ k: WidgetKind) -> NSMenu? {
-        guard !state.editMode else { return nil }
+    private func contextMenu(_ id: String) -> NSMenu? {
+        guard !state.editMode, let k = kinds[id] else { return nil }
         let menu = NSMenu()
         let header = NSMenuItem(title: k.title, action: nil, keyEquivalent: "")
         header.isEnabled = false
@@ -528,47 +543,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if k.styles.count > 1 {
             let styleItem = NSMenuItem(title: "Style", action: nil, keyEquivalent: "")
             let sub = NSMenu()
-            for st in k.styles {
-                let i = NSMenuItem(title: st.name, action: #selector(pickStyle(_:)), keyEquivalent: "")
-                i.target = self
-                i.representedObject = [k.rawValue, st.id]
-                i.state = settings.style(k) == st.id ? .on : .off
-                sub.addItem(i)
-            }
+            styleItems(id, k).forEach { sub.addItem($0) }
             styleItem.submenu = sub
             menu.addItem(styleItem)
         }
         menu.addItem(.separator())
         let remove = item("Remove Widget", #selector(removeFromMenu(_:)))
-        remove.representedObject = k.rawValue
+        remove.representedObject = id
         menu.addItem(remove)
         return menu
     }
 
     @objc private func removeFromMenu(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let k = WidgetKind(rawValue: raw) else { return }
-        removeWidget(k)
+        guard let id = sender.representedObject as? String else { return }
+        removeWidget(id)
     }
 
-    private func showStyleMenu(_ k: WidgetKind, from view: NSView) {
+    private func showStyleMenu(_ id: String, from view: NSView) {
+        guard let k = kinds[id] else { return }
         let menu = NSMenu()
         let header = NSMenuItem(title: k.title, action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
-        for st in k.styles {
-            let i = NSMenuItem(title: st.name, action: #selector(pickStyle(_:)), keyEquivalent: "")
-            i.target = self
-            i.representedObject = [k.rawValue, st.id]
-            i.state = settings.style(k) == st.id ? .on : .off
-            menu.addItem(i)
-        }
+        styleItems(id, k).forEach { menu.addItem($0) }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: view)
     }
 
     @objc private func pickStyle(_ sender: NSMenuItem) {
-        guard let pair = sender.representedObject as? [String], pair.count == 2,
-              let k = WidgetKind(rawValue: pair[0]) else { return }
-        withAnimation(.easeInOut(duration: 0.3)) { settings.setStyle(k, pair[1]) }
+        guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
+        withAnimation(.easeInOut(duration: 0.3)) { settings.setStyle(pair[0], pair[1]) }
     }
 
     // MARK: Actions
@@ -619,8 +622,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func screensChanged() {
         if state.editMode { ghost.prepare(level: editLevel) }
-        for (k, w) in windows where !onScreen(w.frame) {
-            w.setFrame(defaultFrame(k), display: true)
+        for (id, w) in windows where !onScreen(w.frame) {
+            if let k = kinds[id] { w.setFrame(defaultFrame(k), display: true) }
         }
     }
 }

@@ -17,10 +17,11 @@ private struct StyleFade: ViewModifier {
 
 struct CalendarStyled: View {
     @ObservedObject var settings = AppSettings.shared
+    let id: String
     let clock: ClockModel
 
     var body: some View {
-        let st = settings.style(.calendar)
+        let st = settings.style(id, .calendar)
         ZStack {
             if st == "date" { BigDateView(clock: clock) } else { CalendarWidgetView(clock: clock) }
         }
@@ -63,11 +64,12 @@ struct BigDateView: View {
 
 struct WeatherStyled: View {
     @ObservedObject var settings = AppSettings.shared
+    let id: String
     @ObservedObject var weather: WeatherModel
     let designWidth: CGFloat
 
     var body: some View {
-        let st = settings.style(.weather)
+        let st = settings.style(id, .weather)
         ZStack {
             if st == "simple" {
                 SimpleWeatherView(weather: weather)
@@ -112,11 +114,12 @@ struct SimpleWeatherView: View {
 
 struct BatterySwitcher: View {
     @ObservedObject var settings = AppSettings.shared
+    let id: String
     @ObservedObject var battery: BatteryModel
     let size: CGSize
 
     var body: some View {
-        let st = settings.style(.battery)
+        let st = settings.style(id, .battery)
         let limit: Int = {
             switch st {
             case "mac": return 1
@@ -139,12 +142,13 @@ struct BatterySwitcher: View {
 
 struct ConnectivityStyled: View {
     @ObservedObject var settings = AppSettings.shared
+    let id: String
     @ObservedObject var c = SystemControls.shared
     let size: CGSize
     let s: CGFloat
 
     var body: some View {
-        let st = settings.style(.connectivity)
+        let st = settings.style(id, .connectivity)
         ZStack {
             if st == "icons" { icons } else { ConnectivityWidgetView(size: size, s: s) }
         }
@@ -175,12 +179,13 @@ struct ConnectivityStyled: View {
 
 struct TogglesStyled: View {
     @ObservedObject var settings = AppSettings.shared
+    let id: String
     @ObservedObject var c = SystemControls.shared
     let size: CGSize
     let s: CGFloat
 
     var body: some View {
-        let st = settings.style(.toggles)
+        let st = settings.style(id, .toggles)
         ZStack {
             if st == "two" {
                 let wide = size.width >= size.height
@@ -204,11 +209,12 @@ struct TogglesStyled: View {
 
 struct NowPlayingStyled: View {
     @ObservedObject var settings = AppSettings.shared
+    let id: String
     let size: CGSize
     let s: CGFloat
 
     var body: some View {
-        let st = settings.style(.nowPlaying)
+        let st = settings.style(id, .nowPlaying)
         NowPlayingWidgetView(size: size, s: s, showArtwork: st != "controls")
             .modifier(StyleFade(style: st))
     }
@@ -216,11 +222,12 @@ struct NowPlayingStyled: View {
 
 struct SlidersStyled: View {
     @ObservedObject var settings = AppSettings.shared
+    let id: String
     let size: CGSize
     let s: CGFloat
 
     var body: some View {
-        let st = settings.style(.sliders)
+        let st = settings.style(id, .sliders)
         SlidersWidgetView(size: size, s: s, showDisplay: st != "sound", showSound: st != "display")
             .modifier(StyleFade(style: st))
     }

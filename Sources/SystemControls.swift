@@ -42,11 +42,11 @@ final class SystemControls: ObservableObject {
     func start() {
         let s = AppSettings.shared
         bind("connectivity", s.$refreshSeconds) { [weak self] in
-            guard s.isVisible(.connectivity) else { return }
+            guard s.anyVisible([.connectivity, .wifi, .bluetooth, .airdrop]) else { return }
             self?.refreshConnectivity()
         }
         bind("levels", s.$refreshSeconds) { [weak self] in
-            guard s.isVisible(.sliders) else { return }
+            guard s.anyVisible([.sliders, .display, .sound]) else { return }
             self?.refreshLevels()
         }
         bind("media", s.$refreshSeconds) { [weak self] in
@@ -59,15 +59,15 @@ final class SystemControls: ObservableObject {
         ) { [weak self] _ in self?.darkMode = Self.readDarkMode() }
 
         // Refresh right away when a widget gets turned on.
-        s.$visible.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+        s.$instances.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             DispatchQueue.main.async { self?.refreshAll() }
         }.store(in: &subs)
     }
 
     func refreshAll() {
         let s = AppSettings.shared
-        if s.isVisible(.connectivity) { refreshConnectivity() }
-        if s.isVisible(.sliders) { refreshLevels() }
+        if s.anyVisible([.connectivity, .wifi, .bluetooth, .airdrop]) { refreshConnectivity() }
+        if s.anyVisible([.sliders, .display, .sound]) { refreshLevels() }
         if s.isVisible(.nowPlaying) { refreshMedia() }
     }
 

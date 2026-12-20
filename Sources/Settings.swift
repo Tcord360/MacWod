@@ -1,6 +1,13 @@
 import AppKit
 import Combine
 
+/// One widget on the desktop. Older single-copy widgets keep their kind name as id,
+/// so their saved position and look carry over.
+struct WidgetInstance: Codable, Hashable, Identifiable {
+    let id: String
+    let kind: WidgetKind
+}
+
 /// All user preferences, persisted in UserDefaults.
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
@@ -44,11 +51,13 @@ final class AppSettings: ObservableObject {
     /// Chosen look per widget (WidgetKind raw value → style id).
     @Published var styles: [String: String] { didSet { d.set(styles, forKey: "widgetStyles") } }
 
-    func style(_ k: WidgetKind) -> String { styles[k.rawValue] ?? k.styles[0].id }
-    func setStyle(_ k: WidgetKind, _ id: String) { styles[k.rawValue] = id }
+    func style(_ id: String, _ k: WidgetKind) -> String { styles[id] ?? k.styles[0].id }
+    func setStyle(_ id: String, _ value: String) { styles[id] = value }
 
-    /// Which widgets are on the desktop (WidgetKind raw values).
-    @Published var visible: Set<String> { didSet { d.set(Array(visible), forKey: "visibleWidgets") } }
+    /// Every widget on the desktop, in the order they were added.
+    @Published var instances: [WidgetInstance] {
+        didSet { if let data = try? JSONEncoder().encode(instances) { d.set(data, forKey: "widgetInstances") } }
+    }
 
     // Refresh intervals, in seconds (weather in minutes).
 
@@ -63,19 +72,38 @@ final class AppSettings: ObservableObject {
         refreshSeconds = d.object(forKey: "refreshSeconds") as? Double ?? 5
         freeEdit = d.bool(forKey: "freeEdit")
         showMenuBarIcon = d.object(forKey: "showMenuBarIcon") as? Bool ?? true
-        if let saved = d.array(forKey: "visibleWidgets") as? [String] {
-            visible = Set(saved)
+        if let data = d.data(forKey: "widgetInstances"),
+           let saved = try? JSONDecoder().decode([WidgetInstance].self, from: data) {
+            instances = saved
         } else {
-            // Migrate from the older per-widget switches; new widgets start hidden.
+            // Migrate from one-of-each: keep the kind name as the id so frames and looks carry over.
             let defaults = UserDefaults.standard
-            visible = Set(["calendar", "battery", "weather"].filter { defaults.object(forKey: "show.\($0)") as? Bool ?? true })
+            let names: [String] = (defaults.array(forKey: "visibleWidgets") as? [String])
+                ?? ["calendar", "battery", "weather"].filter { defaults.object(forKey: "show.\($0)") as? Bool ?? true }
+            instances = WidgetKind.allCases.filter { names.contains($0.rawValue) }
+                .map { WidgetInstance(id: $0.rawValue, kind: $0) }
         }
     }
 
-    func isVisible(_ k: WidgetKind) -> Bool { visible.contains(k.rawValue) }
+    func isVisible(_ k: WidgetKind) -> Bool { instances.contains { $0.kind == k } }
+    func anyVisible(_ ks: [WidgetKind]) -> Bool { instances.contains { ks.contains($0.kind) } }
+    func count(_ k: WidgetKind) -> Int { instances.filter { $0.kind == k }.count }
 
+    /// Settings switch: on adds one if there is none, off removes every copy.
     func setVisible(_ k: WidgetKind, _ on: Bool) {
-        if on { visible.insert(k.rawValue) } else { visible.remove(k.rawValue) }
+        if on { if !isVisible(k) { instances.append(newInstance(k)) } }
+        else { instances.removeAll { $0.kind == k } }
+    }
+
+    func newInstance(_ k: WidgetKind) -> WidgetInstance {
+        let taken = Set(instances.map { $0.id })
+        let id = taken.contains(k.rawValue) ? "\(k.rawValue)-\(UUID().uuidString.prefix(8))" : k.rawValue
+        return WidgetInstance(id: id, kind: k)
+    }
+
+    func removeInstance(_ id: String) {
+        instances.removeAll { $0.id == id }
+        styles[id] = nil
     }
 
     func resetGlass() {
