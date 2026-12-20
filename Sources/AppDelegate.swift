@@ -102,6 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var gallery: GalleryPanel?
     private var galleryDragOffset = NSPoint.zero
     private var galleryDragID: String?
+    // Sidebar dodging: which drag we're tracking, and whether it has cleared the sidebar yet.
+    private var dodgeDragID: String?
+    private var dodgeArmed = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Layout v2: the Wi-Fi group got Apple's taller proportions; drop its old saved size.
@@ -321,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         overlay.isHidden = !state.editMode
         overlay.onChanged = { [weak self, weak w] f, mode in
             guard let self = self, let w = w else { return }
-            self.dropFeedback(k, w, f, allowRemove: mode == .move)
+            self.dropFeedback(id, k, w, f, allowRemove: mode == .move)
         }
         overlay.onEnded = { [weak self, weak w] f, mode in
             guard let self = self, let w = w else { return }
@@ -428,8 +431,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func isOverGallery() -> Bool { gallery?.contains(NSEvent.mouseLocation) ?? false }
 
     /// Live feedback while a widget is being dragged (from the desktop or out of the gallery).
-    private func dropFeedback(_ k: WidgetKind, _ w: NSWindow, _ f: NSRect, allowRemove: Bool) {
-        if allowRemove && isOverGallery() {
+    private func dropFeedback(_ id: String, _ k: WidgetKind, _ w: NSWindow, _ f: NSRect, allowRemove: Bool) {
+        // The sidebar steps aside (to the other side of the screen) when a dragged widget runs into it.
+        // A widget fresh out of the gallery has to clear the sidebar once before that kicks in.
+        if let g = gallery, g.isShown {
+            let sidebar = g.restingFrame
+            if dodgeDragID != id {
+                dodgeDragID = id
+                dodgeArmed = !f.intersects(sidebar)
+            }
+            if !dodgeArmed && !f.intersects(sidebar) { dodgeArmed = true }
+            if dodgeArmed && f.intersects(sidebar) { g.switchSide() }
+        }
+        if allowRemove && !dodgeArmed && isOverGallery() {
             ghost.hide()
             if w.alphaValue > 0.5 { NSAnimationContext.runAnimationGroup { c in c.duration = 0.12; w.animator().alphaValue = 0.45 } }
             return
@@ -440,7 +454,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func finishDrop(_ id: String, _ k: WidgetKind, _ w: NSWindow, _ f: NSRect, allowRemove: Bool) {
         ghost.hide()
-        if allowRemove && isOverGallery() { removeWidget(id); return }
+        let armed = dodgeArmed
+        dodgeDragID = nil
+        dodgeArmed = false
+        // Dropping back on the sidebar cancels a drag that never left it.
+        if allowRemove && !armed && isOverGallery() { removeWidget(id); return }
         w.alphaValue = 1
         if settings.freeEdit {
             saveFrame(id, f, free: true)
@@ -467,7 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         guard let id = galleryDragID, let w = windows[id] else { return }
         let f = NSRect(origin: NSPoint(x: m.x - galleryDragOffset.x, y: m.y - galleryDragOffset.y), size: w.frame.size)
         w.setFrame(f, display: true)
-        dropFeedback(k, w, f, allowRemove: true)
+        dropFeedback(id, k, w, f, allowRemove: true)
     }
 
     private func galleryDragEnded(_ k: WidgetKind) {
@@ -488,7 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 let f = Grid.frame(col: col, row: row, cols: cols, rows: rows, fine: k.isFine)
                 guard vf.contains(f) else { continue }
                 let blocked = windows.values.contains { $0.frame.insetBy(dx: 2, dy: 2).intersects(f) }
-                    || (gallery?.frame.intersects(f) ?? false)
+                    || (gallery?.restingFrame.intersects(f) ?? false)
                 if !blocked { target = f; break search }
             }
         }

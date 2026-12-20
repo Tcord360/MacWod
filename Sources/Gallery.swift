@@ -28,6 +28,10 @@ final class GalleryPanel {
     private let panel: NSPanel
     private(set) var isShown = false
 
+    enum Side { case left, right }
+    private(set) var side: Side = .right
+    private var movingUntil = Date.distantPast
+
     init(state: AppState, actions: GalleryActions) {
         panel = Panel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 600),
                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -75,14 +79,27 @@ final class GalleryPanel {
 
     func contains(_ p: NSPoint) -> Bool { isShown && panel.frame.contains(p) }
 
-    private func targetFrame() -> NSRect {
+    private func targetFrame(_ side: Side? = nil) -> NSRect {
         let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        return NSRect(x: vf.maxX - Self.width - 12, y: vf.minY + 12, width: Self.width, height: vf.height - 24)
+        let x = (side ?? self.side) == .right ? vf.maxX - Self.width - 12 : vf.minX + 12
+        return NSRect(x: x, y: vf.minY + 12, width: Self.width, height: vf.height - 24)
     }
 
-    /// Just past the right edge of the screen, where the sidebar rolls in from.
+    /// Where the sidebar will sit (its resting frame, even mid-animation).
+    var restingFrame: NSRect { targetFrame() }
+
+    /// Slide to the other side of the screen to get out of the way of a widget being dragged.
+    func switchSide() {
+        guard isShown, Date() > movingUntil else { return }
+        side = side == .right ? .left : .right
+        let duration = 0.5
+        movingUntil = Date().addingTimeInterval(duration + 0.15)
+        animateWindow(panel, to: targetFrame(), duration: duration, easing: .inOut)
+    }
+
+    /// Just past the screen edge on its side, where the sidebar rolls in from.
     private func offscreen(_ target: NSRect) -> NSRect {
-        target.offsetBy(dx: target.width + 24, dy: 0)
+        target.offsetBy(dx: side == .right ? target.width + 24 : -(target.width + 24), dy: 0)
     }
 
     func show(level: NSWindow.Level) {
@@ -143,7 +160,7 @@ private struct GalleryView: View {
                 .padding(.bottom, 8)
             }
 
-            Text("Drag a widget onto your desktop or click to add it (as many as you like). Drag one back here to remove it.")
+            Text("Drag a widget onto your desktop or click to add it (as many as you like). Remove one with its − button or by right-clicking it.")
                 .font(.system(size: 11))
                 .foregroundColor(.white.opacity(0.6))
                 .fixedSize(horizontal: false, vertical: true)
