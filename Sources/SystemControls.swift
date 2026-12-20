@@ -41,15 +41,15 @@ final class SystemControls: ObservableObject {
 
     func start() {
         let s = AppSettings.shared
-        bind("connectivity", s.$connectivityRefreshSeconds) { [weak self] in
+        bind("connectivity", s.$refreshSeconds) { [weak self] in
             guard s.isVisible(.connectivity) else { return }
             self?.refreshConnectivity()
         }
-        bind("levels", s.$levelsRefreshSeconds) { [weak self] in
+        bind("levels", s.$refreshSeconds) { [weak self] in
             guard s.isVisible(.sliders) else { return }
             self?.refreshLevels()
         }
-        bind("media", s.$mediaRefreshSeconds) { [weak self] in
+        bind("media", s.$refreshSeconds) { [weak self] in
             guard s.isVisible(.nowPlaying) else { return }
             self?.refreshMedia()
         }

@@ -285,20 +285,20 @@ final class WeatherModel: NSObject, ObservableObject, CLLocationManagerDelegate 
         } else {
             useCurrentLocation()
         }
-        scheduleTimer(minutes: AppSettings.shared.weatherRefreshMinutes)
-        // Re-schedule whenever the interval slider changes.
-        settingsSub = AppSettings.shared.$weatherRefreshMinutes
+        scheduleTimer(seconds: AppSettings.shared.refreshSeconds)
+        // Re-schedule whenever the refresh slider changes.
+        settingsSub = AppSettings.shared.$refreshSeconds
             .dropFirst()
             .removeDuplicates()
             .debounce(for: .milliseconds(400), scheduler: DispatchQueue.main)
-            .sink { [weak self] m in self?.scheduleTimer(minutes: m) }
+            .sink { [weak self] secs in self?.scheduleTimer(seconds: secs) }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
                                                           name: NSWorkspace.didWakeNotification, object: nil)
     }
 
-    private func scheduleTimer(minutes: Double) {
+    private func scheduleTimer(seconds: Double) {
         timer?.invalidate()
-        let interval = max(60, minutes * 60)
+        let interval = max(AppSettings.weatherMinimumSeconds, seconds)
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.periodic() }
         t.tolerance = min(30, interval * 0.1)
         RunLoop.main.add(t, forMode: .common)

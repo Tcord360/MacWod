@@ -29,10 +29,12 @@ final class AppSettings: ObservableObject {
     @Published var textShadow: Bool { didSet { d.set(textShadow, forKey: "textShadow") } }
 
     /// How often the weather widget fetches new data, in minutes.
-    @Published var weatherRefreshMinutes: Double { didSet { d.set(weatherRefreshMinutes, forKey: "weatherRefreshMinutes") } }
+    /// One refresh interval (seconds) for every widget that polls, except battery.
+    @Published var refreshSeconds: Double { didSet { d.set(refreshSeconds, forKey: "refreshSeconds") } }
     /// Slider stops, in seconds.
-    static let weatherSteps: [Double] = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180].map { $0 * 60 }
-    static let liveSteps: [Double] = [0.5, 1, 2, 3, 5, 10, 15, 30, 60, 120, 300]
+    static let refreshSteps: [Double] = [0.5, 1, 2, 3, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800]
+    /// The weather service is free; never ask it more than once a minute.
+    static let weatherMinimumSeconds: Double = 60
 
     /// Edit without snapping to the widget grid.
     @Published var freeEdit: Bool { didSet { d.set(freeEdit, forKey: "freeEdit") } }
@@ -41,9 +43,6 @@ final class AppSettings: ObservableObject {
     @Published var visible: Set<String> { didSet { d.set(Array(visible), forKey: "visibleWidgets") } }
 
     // Refresh intervals, in seconds (weather in minutes).
-    @Published var connectivityRefreshSeconds: Double { didSet { d.set(connectivityRefreshSeconds, forKey: "connectivityRefreshSeconds") } }
-    @Published var mediaRefreshSeconds: Double { didSet { d.set(mediaRefreshSeconds, forKey: "mediaRefreshSeconds") } }
-    @Published var levelsRefreshSeconds: Double { didSet { d.set(levelsRefreshSeconds, forKey: "levelsRefreshSeconds") } }
 
     private init() {
         glassVariant = d.object(forKey: "glassVariant") as? Int ?? 4
@@ -51,7 +50,7 @@ final class AppSettings: ObservableObject {
         tint = d.object(forKey: "tint") as? Double ?? 0
         cornerRadius = d.object(forKey: "cornerRadius") as? Double ?? 24
         textShadow = d.object(forKey: "textShadow") as? Bool ?? true
-        weatherRefreshMinutes = d.object(forKey: "weatherRefreshMinutes") as? Double ?? 15
+        refreshSeconds = d.object(forKey: "refreshSeconds") as? Double ?? 5
         freeEdit = d.bool(forKey: "freeEdit")
         showMenuBarIcon = d.object(forKey: "showMenuBarIcon") as? Bool ?? true
         if let saved = d.array(forKey: "visibleWidgets") as? [String] {
@@ -61,9 +60,6 @@ final class AppSettings: ObservableObject {
             let defaults = UserDefaults.standard
             visible = Set(["calendar", "battery", "weather"].filter { defaults.object(forKey: "show.\($0)") as? Bool ?? true })
         }
-        connectivityRefreshSeconds = d.object(forKey: "connectivityRefreshSeconds") as? Double ?? 5
-        mediaRefreshSeconds = d.object(forKey: "mediaRefreshSeconds") as? Double ?? 2
-        levelsRefreshSeconds = d.object(forKey: "levelsRefreshSeconds") as? Double ?? 3
     }
 
     func isVisible(_ k: WidgetKind) -> Bool { visible.contains(k.rawValue) }

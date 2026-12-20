@@ -78,9 +78,7 @@ struct SettingsView: View {
             }
 
             Section {
-                RefreshSlider(title: "Weather", seconds: Binding(
-                    get: { s.weatherRefreshMinutes * 60 },
-                    set: { s.weatherRefreshMinutes = $0 / 60 }), steps: AppSettings.weatherSteps)
+                RefreshSlider(title: "Refresh widgets", seconds: $s.refreshSeconds, steps: AppSettings.refreshSteps)
                 HStack {
                     Group {
                         if let d = weather.lastUpdated {
@@ -96,13 +94,10 @@ struct SettingsView: View {
                     Spacer()
                     Button("Refresh Now") { weather.refresh() }
                 }
-                RefreshSlider(title: "Now Playing", seconds: $s.mediaRefreshSeconds, steps: AppSettings.liveSteps)
-                RefreshSlider(title: "Wi-Fi, Bluetooth & AirDrop", seconds: $s.connectivityRefreshSeconds, steps: AppSettings.liveSteps)
-                RefreshSlider(title: "Display & Sound", seconds: $s.levelsRefreshSeconds, steps: AppSettings.liveSteps)
             } header: {
                 Text("Refresh")
             } footer: {
-                Text("How often each widget checks for changes made elsewhere (your own clicks update instantly). Widgets that are hidden don't refresh at all. The calendar and Dark Mode update by themselves, and battery has its own timer.")
+                Text("One setting for every widget that refreshes: Weather, Now Playing, Wi-Fi/Bluetooth/AirDrop and Display & Sound. Your own clicks always update instantly, and hidden widgets don't refresh. Weather never asks the free weather service more than once a minute. Battery keeps its own timer.")
             }
 
             Section("Weather") {
