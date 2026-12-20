@@ -1,37 +1,43 @@
 import SwiftUI
 
-private let primary = Color.white.opacity(0.95)
-private let secondary = Color.white.opacity(0.7)
+private let primary = Color.white.opacity(0.96)
+private let secondary = Color.white.opacity(0.68)
+let ccBlue = Color(red: 0.0, green: 0.48, blue: 1.0)
 
 // MARK: - Building blocks
 
-/// A real Liquid Glass plate (same glass as the widgets) usable as a SwiftUI background.
+/// A real Liquid Glass plate usable as a SwiftUI background. Control Center pieces use
+/// the Control Center glass setting; widget previews use the widget glass.
 struct GlassPlate: NSViewRepresentable {
     var radius: CGFloat
+    var controlCenter = true
     @ObservedObject var settings = AppSettings.shared
 
     func makeNSView(context: Context) -> NSView {
         let v = Glass.make(content: NSView())
+        Glass.setControlCenter(v, controlCenter)
         Glass.setFixedRadius(v, radius)
         Glass.configure(v)
         return v
     }
 
     func updateNSView(_ v: NSView, context: Context) {
-        _ = (settings.glassVariant, settings.tint, settings.keepGlassActive)
+        _ = (settings.glassVariant, settings.ccGlassVariant, settings.tint, settings.keepGlassActive)
+        Glass.setControlCenter(v, controlCenter)
         Glass.setFixedRadius(v, radius)
         Glass.configure(v)
     }
 }
 
-/// Lays out at real size and hands the content a scale factor (glass plates can't be
-/// scaled with scaleEffect, so these widgets size everything by `s` themselves).
+/// Lays out at real size and hands the content its design size and a scale factor
+/// (glass plates can't be scaled with scaleEffect, so these views size by `s` themselves).
 struct RealScaled<Content: View>: View {
+    var base = NSSize(width: 165, height: 165)
     let content: (CGSize, CGFloat) -> Content
 
     var body: some View {
         GeometryReader { geo in
-            let s = max(0.4, min(geo.size.width, geo.size.height) / 165)
+            let s = max(0.3, min(geo.size.width / base.width, geo.size.height / base.height))
             content(CGSize(width: geo.size.width / s, height: geo.size.height / s), s)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
@@ -53,88 +59,133 @@ func sfSymbol(_ names: String...) -> String {
     names.first(where: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil }) ?? "circle"
 }
 
-private let ccBlue = Color(red: 0.0, green: 0.48, blue: 1.0)
+enum CCGlyph {
+    case symbol(String)
+    case bluetooth
+    case airdrop
+}
 
-/// Round icon badge: white with a blue glyph when on, frosted white glyph when off.
-struct IconBadge: View {
-    let symbol: String
-    let on: Bool
-    let size: CGFloat
-    var bluetooth = false
+struct CCGlyphView: View {
+    let glyph: CCGlyph
+    let color: Color
+    let size: CGFloat   // size of the circle the glyph sits in
 
     var body: some View {
-        ZStack {
-            Circle().fill(on ? Color.white : Color.white.opacity(0.18))
-            if bluetooth {
-                BluetoothGlyph(color: on ? ccBlue : primary)
-                    .frame(width: size * 0.3, height: size * 0.5)
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: size * 0.44, weight: .semibold))
-                    .foregroundColor(on ? ccBlue : primary)
-            }
+        switch glyph {
+        case .symbol(let name):
+            Image(systemName: name)
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundColor(color)
+        case .bluetooth:
+            BluetoothGlyph(color: color).frame(width: size * 0.25, height: size * 0.46)
+        case .airdrop:
+            AirDropGlyph(color: color).frame(width: size * 0.56, height: size * 0.56)
         }
-        .frame(width: size, height: size)
     }
 }
 
+/// The Bluetooth rune (SF Symbols has no Bluetooth logo).
+struct BluetoothGlyph: View {
+    let color: Color
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            Path { p in
+                p.move(to: CGPoint(x: w * 0.05, y: h * 0.27))
+                p.addLine(to: CGPoint(x: w * 0.9, y: h * 0.71))
+                p.addLine(to: CGPoint(x: w * 0.47, y: h))
+                p.addLine(to: CGPoint(x: w * 0.47, y: 0))
+                p.addLine(to: CGPoint(x: w * 0.9, y: h * 0.29))
+                p.addLine(to: CGPoint(x: w * 0.05, y: h * 0.73))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: max(1.4, w * 0.19), lineCap: .round, lineJoin: .round))
+        }
+    }
+}
+
+/// AirDrop's concentric rings, open at the bottom, with a dot in the middle.
+struct AirDropGlyph: View {
+    let color: Color
+    var body: some View {
+        GeometryReader { g in
+            let w = min(g.size.width, g.size.height)
+            let lw = max(1.4, w * 0.095)
+            ZStack {
+                ForEach([1.0, 0.66, 0.33], id: \.self) { f in
+                    Circle()
+                        .trim(from: 0, to: 0.75)
+                        .stroke(color, style: StrokeStyle(lineWidth: lw, lineCap: .round))
+                        .rotationEffect(.degrees(135))
+                        .frame(width: w * f - lw, height: w * f - lw)
+                }
+                Circle().fill(color).frame(width: lw * 1.25, height: lw * 1.25)
+            }
+            .frame(width: g.size.width, height: g.size.height)
+        }
+    }
+}
+
+/// Control Center "pill": round badge on the left, title and status on the right.
+/// Proportions follow Apple's: badge ≈ 58 % of the height, centred with even padding.
 struct CCPill: View {
     let s: CGFloat
+    let width: CGFloat
     let height: CGFloat
-    let symbol: String
+    let glyph: CCGlyph
     let on: Bool
     let title: String
     let subtitle: String
-    var bluetooth = false
     let action: () -> Void
 
     var body: some View {
+        let h = height * s
+        let badge = h * 0.58
+        let pad = (h - badge) / 2
         Button(action: action) {
-            HStack(spacing: 9 * s) {
-                IconBadge(symbol: symbol, on: on, size: (height - 12) * s, bluetooth: bluetooth)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title).font(.system(size: 13 * s, weight: .semibold)).foregroundColor(primary)
-                    Text(subtitle).font(.system(size: 11 * s, weight: .medium)).foregroundColor(secondary)
+            HStack(spacing: h * 0.16) {
+                ZStack {
+                    Circle().fill(on ? Color.white : Color.white.opacity(0.16))
+                    CCGlyphView(glyph: glyph, color: on ? ccBlue : primary, size: badge)
+                }
+                .frame(width: badge, height: badge)
+                VStack(alignment: .leading, spacing: h * 0.01) {
+                    Text(title).font(.system(size: h * 0.2, weight: .semibold)).foregroundColor(primary)
+                    Text(subtitle).font(.system(size: h * 0.168, weight: .medium)).foregroundColor(secondary)
                 }
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 6 * s)
-            .frame(height: height * s)
-            .frame(maxWidth: .infinity)
-            .background(GlassPlate(radius: height * s / 2))
+            .padding(.leading, pad)
+            .padding(.trailing, pad * 0.6)
+            .frame(width: width * s, height: h)
+            .background(GlassPlate(radius: h / 2))
             .contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
     }
 }
 
+/// Round Control Center button: white when on, glass when off.
 struct CCCircleButton: View {
     let s: CGFloat
     let size: CGFloat
-    let symbol: String
+    let glyph: CCGlyph
     let on: Bool
-    var bluetooth = false
     let action: () -> Void
 
     var body: some View {
+        let d = size * s
         Button(action: action) {
             ZStack {
                 if on {
                     Circle().fill(Color.white)
                 } else {
-                    GlassPlate(radius: size * s / 2)
+                    GlassPlate(radius: d / 2)
                 }
-                if bluetooth {
-                    BluetoothGlyph(color: on ? ccBlue : primary)
-                        .frame(width: size * s * 0.22, height: size * s * 0.38)
-                } else {
-                    Image(systemName: symbol)
-                        .font(.system(size: size * s * 0.36, weight: .semibold))
-                        .foregroundColor(on ? Color.black.opacity(0.85) : primary)
-                }
+                CCGlyphView(glyph: glyph, color: on ? Color.black.opacity(0.85) : primary, size: d * 0.86)
             }
-            .frame(width: size * s, height: size * s)
+            .frame(width: d, height: d)
             .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
@@ -151,8 +202,8 @@ struct CCSlider: View {
     let onChange: (Double) -> Void
 
     var body: some View {
-        HStack(spacing: 8 * s) {
-            Image(systemName: leading).font(.system(size: 11 * s, weight: .semibold)).foregroundColor(primary)
+        HStack(spacing: 9 * s) {
+            Image(systemName: leading).font(.system(size: 12 * s, weight: .semibold)).foregroundColor(primary)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.22)).frame(height: 5 * s)
@@ -166,7 +217,7 @@ struct CCSlider: View {
             }
             .frame(height: 22 * s)
             Button(action: { onTrailingTap?() }) {
-                Image(systemName: trailing).font(.system(size: 13 * s, weight: .semibold)).foregroundColor(primary)
+                Image(systemName: trailing).font(.system(size: 14 * s, weight: .semibold)).foregroundColor(primary)
             }
             .buttonStyle(PressStyle())
             .disabled(onTrailingTap == nil)
@@ -174,7 +225,126 @@ struct CCSlider: View {
     }
 }
 
-// MARK: - Connectivity (Wi-Fi, Bluetooth, AirDrop)
+// MARK: - Items
+
+/// Everything needed to draw Wi-Fi / Bluetooth / AirDrop as a pill or a circle.
+struct ConnItem {
+    let glyph: CCGlyph
+    let on: Bool
+    let title: String
+    let subtitle: String
+    let action: () -> Void
+
+    static func make(_ k: WidgetKind, _ c: SystemControls) -> ConnItem {
+        switch k {
+        case .bluetooth:
+            return ConnItem(glyph: .bluetooth, on: c.bluetoothOn, title: "Bluetooth",
+                            subtitle: c.bluetoothAvailable ? (c.bluetoothOn ? "On" : "Off") : "Open Settings",
+                            action: c.toggleBluetooth)
+        case .airdrop:
+            return ConnItem(glyph: .airdrop, on: c.airDropMode != "Receiving Off", title: "AirDrop",
+                            subtitle: c.airDropMode, action: c.openAirDrop)
+        default:
+            return ConnItem(glyph: .symbol("wifi"), on: c.wifiOn, title: "Wi-Fi",
+                            subtitle: !c.wifiAvailable ? "Unavailable" : (c.wifiOn ? (c.ssid ?? "On") : "Off"),
+                            action: c.toggleWiFi)
+        }
+    }
+}
+
+/// Routes every Control Center widget kind to its view.
+struct ControlCenterContent: View {
+    let kind: WidgetKind
+    let size: CGSize
+    let s: CGFloat
+    @ObservedObject var c = SystemControls.shared
+    @ObservedObject var settings = AppSettings.shared
+
+    var body: some View {
+        switch kind {
+        case .connectivity: ConnectivityStyled(size: size, s: s)
+        case .nowPlaying: NowPlayingStyled(size: size, s: s)
+        case .sliders: SlidersStyled(size: size, s: s)
+        case .toggles: TogglesStyled(size: size, s: s)
+        case .wifi, .bluetooth, .airdrop:
+            let item = ConnItem.make(kind, c)
+            Group {
+                if settings.style(kind) == "icon" {
+                    CCCircleButton(s: s, size: min(size.width, size.height), glyph: item.glyph, on: item.on, action: item.action)
+                } else {
+                    CCPill(s: s, width: size.width, height: size.height, glyph: item.glyph,
+                           on: item.on, title: item.title, subtitle: item.subtitle, action: item.action)
+                }
+            }
+            .frame(width: size.width * s, height: size.height * s)
+            .id(settings.style(kind))
+            .transition(.opacity)
+        case .display:
+            SliderModule(s: s, width: size.width, height: size.height, kind: .display)
+        case .sound:
+            SliderModule(s: s, width: size.width, height: size.height, kind: .sound)
+        case .darkMode, .keepAwake, .screenshot, .lock:
+            CCCircleButton(s: s, size: min(size.width, size.height), glyph: Self.toggleGlyph(kind),
+                           on: kind == .darkMode ? c.darkMode : (kind == .keepAwake ? c.keepAwake : false),
+                           action: Self.toggleAction(kind, c))
+                .frame(width: size.width * s, height: size.height * s)
+        default:
+            EmptyView()
+        }
+    }
+
+    static func toggleGlyph(_ k: WidgetKind) -> CCGlyph {
+        switch k {
+        case .darkMode: return .symbol("circle.lefthalf.filled")
+        case .keepAwake: return .symbol(sfSymbol("cup.and.heat.waves.fill", "cup.and.saucer.fill", "sun.max.fill"))
+        case .screenshot: return .symbol("camera.viewfinder")
+        default: return .symbol("lock.fill")
+        }
+    }
+
+    static func toggleAction(_ k: WidgetKind, _ c: SystemControls) -> () -> Void {
+        switch k {
+        case .darkMode: return c.toggleDarkMode
+        case .keepAwake: return c.toggleKeepAwake
+        case .screenshot: return c.screenshot
+        default: return c.lockScreen
+        }
+    }
+}
+
+/// One Display or Sound slider module.
+struct SliderModule: View {
+    @ObservedObject var c = SystemControls.shared
+    let s: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+    let kind: WidgetKind
+
+    var body: some View {
+        let h = height * s
+        VStack(alignment: .leading, spacing: 5 * s) {
+            Text(kind == .display ? "Display" : "Sound")
+                .font(.system(size: 13 * s, weight: .semibold)).foregroundColor(primary)
+            if kind == .display {
+                CCSlider(s: s, value: c.brightness ?? 0, leading: "sun.min.fill", trailing: "sun.max.fill",
+                         onChange: { c.setBrightness($0) })
+                    .opacity(c.brightness == nil ? 0.4 : 1)
+                    .allowsHitTesting(c.brightness != nil)
+            } else {
+                CCSlider(s: s, value: c.muted ? 0 : c.volume,
+                         leading: c.muted ? "speaker.slash.fill" : "speaker.fill",
+                         trailing: "speaker.wave.3.fill",
+                         onTrailingTap: { c.toggleMute() },
+                         onChange: { c.setVolume($0) })
+            }
+        }
+        .padding(.horizontal, 16 * s)
+        .frame(width: width * s, height: h, alignment: .leading)
+        .background(GlassPlate(radius: min(h / 2, 26 * s)))
+    }
+}
+
+// MARK: - Groups
 
 struct ConnectivityWidgetView: View {
     @ObservedObject var c = SystemControls.shared
@@ -182,43 +352,18 @@ struct ConnectivityWidgetView: View {
     let s: CGFloat
 
     var body: some View {
-        let gap: CGFloat = 8
-        let pill = max(36, (size.height - gap * 2) / 3)
+        let gap: CGFloat = 15
+        let pill = (size.height - gap * 2) / 3
         VStack(spacing: gap * s) {
-            CCPill(s: s, height: pill, symbol: "wifi", on: c.wifiOn, title: "Wi-Fi",
-                   subtitle: !c.wifiAvailable ? "Unavailable" : (c.wifiOn ? (c.ssid ?? "On") : "Off"),
-                   action: c.toggleWiFi)
-            CCPill(s: s, height: pill, symbol: "", on: c.bluetoothOn, title: "Bluetooth",
-                   subtitle: c.bluetoothAvailable ? (c.bluetoothOn ? "On" : "Off") : "Open Settings",
-                   bluetooth: true, action: c.toggleBluetooth)
-            CCPill(s: s, height: pill, symbol: sfSymbol("airdrop", "dot.radiowaves.up.forward", "antenna.radiowaves.left.and.right"),
-                   on: c.airDropMode != "Receiving Off",
-                   title: "AirDrop", subtitle: c.airDropMode, action: c.openAirDrop)
+            ForEach([WidgetKind.wifi, .bluetooth, .airdrop], id: \.self) { k in
+                let item = ConnItem.make(k, c)
+                CCPill(s: s, width: size.width, height: pill, glyph: item.glyph, on: item.on,
+                       title: item.title, subtitle: item.subtitle, action: item.action)
+            }
         }
         .frame(width: size.width * s, height: size.height * s, alignment: .top)
     }
 }
-
-/// The Bluetooth rune, drawn as a path (SF Symbols has no Bluetooth logo).
-struct BluetoothGlyph: View {
-    let color: Color
-    var body: some View {
-        GeometryReader { g in
-            let w = g.size.width, h = g.size.height
-            Path { p in
-                p.move(to: CGPoint(x: w * 0.1, y: h * 0.28))
-                p.addLine(to: CGPoint(x: w * 0.85, y: h * 0.72))
-                p.addLine(to: CGPoint(x: w * 0.5, y: h))
-                p.addLine(to: CGPoint(x: w * 0.5, y: 0))
-                p.addLine(to: CGPoint(x: w * 0.85, y: h * 0.28))
-                p.addLine(to: CGPoint(x: w * 0.1, y: h * 0.72))
-            }
-            .stroke(color, style: StrokeStyle(lineWidth: max(1.5, w * 0.2), lineCap: .round, lineJoin: .round))
-        }
-    }
-}
-
-// MARK: - Now Playing
 
 struct NowPlayingWidgetView: View {
     @ObservedObject var c = SystemControls.shared
@@ -231,22 +376,19 @@ struct NowPlayingWidgetView: View {
         let playing = np.title != nil
         VStack(alignment: .leading, spacing: 6 * s) {
             if showArtwork {
-            HStack(alignment: .top) {
                 Button(action: c.openPlayer) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 8 * s).fill(Color.white.opacity(0.15))
+                        RoundedRectangle(cornerRadius: 9 * s).fill(Color.white.opacity(0.15))
                         if let art = c.artwork {
                             Image(nsImage: art).resizable().aspectRatio(contentMode: .fill)
                         } else {
                             Image(systemName: "music.note").font(.system(size: 18 * s)).foregroundColor(secondary)
                         }
                     }
-                    .frame(width: 46 * s, height: 46 * s)
-                    .clipShape(RoundedRectangle(cornerRadius: 8 * s))
+                    .frame(width: 48 * s, height: 48 * s)
+                    .clipShape(RoundedRectangle(cornerRadius: 9 * s))
                 }
                 .buttonStyle(PressStyle())
-                Spacer()
-            }
             }
             Spacer(minLength: 0)
             Text(playing ? (np.title ?? "") : "Not Playing")
@@ -262,14 +404,14 @@ struct NowPlayingWidgetView: View {
                 Spacer()
                 control("forward.fill", size: 15) { c.mediaCommand("next track") }
             }
-            .padding(.horizontal, 6 * s)
-            .padding(.top, showArtwork ? 0 : 8 * s)
+            .padding(.horizontal, 4 * s)
+            .padding(.top, showArtwork ? 0 : 6 * s)
             .opacity(playing ? 1 : 0.55)
             if !showArtwork { Spacer(minLength: 0) }
         }
-        .padding(14 * s)
+        .padding(15 * s)
         .frame(width: size.width * s, height: size.height * s, alignment: .topLeading)
-        .background(GlassPlate(radius: CGFloat(AppSettings.shared.cornerRadius) * s))
+        .background(GlassPlate(radius: 26 * s))
     }
 
     private func control(_ symbol: String, size: CGFloat, _ action: @escaping () -> Void) -> some View {
@@ -281,10 +423,7 @@ struct NowPlayingWidgetView: View {
     }
 }
 
-// MARK: - Display & Sound
-
 struct SlidersWidgetView: View {
-    @ObservedObject var c = SystemControls.shared
     let size: CGSize
     let s: CGFloat
     var showDisplay = true
@@ -295,40 +434,12 @@ struct SlidersWidgetView: View {
         let both = showDisplay && showSound
         let h = both ? (size.height - gap) / 2 : size.height
         VStack(spacing: gap * s) {
-            if showDisplay {
-            module("Display", h: h) {
-                CCSlider(s: s, value: c.brightness ?? 0, leading: "sun.min.fill", trailing: "sun.max.fill",
-                         onChange: { c.setBrightness($0) })
-                    .opacity(c.brightness == nil ? 0.4 : 1)
-                    .allowsHitTesting(c.brightness != nil)
-            }
-            }
-            if showSound {
-            module("Sound", h: h) {
-                CCSlider(s: s, value: c.muted ? 0 : c.volume,
-                         leading: c.muted ? "speaker.slash.fill" : "speaker.fill",
-                         trailing: "speaker.wave.3.fill",
-                         onTrailingTap: { c.toggleMute() },
-                         onChange: { c.setVolume($0) })
-            }
-            }
+            if showDisplay { SliderModule(s: s, width: size.width, height: h, kind: .display) }
+            if showSound { SliderModule(s: s, width: size.width, height: h, kind: .sound) }
         }
         .frame(width: size.width * s, height: size.height * s, alignment: .top)
     }
-
-    private func module<C: View>(_ title: String, h: CGFloat, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 4 * s) {
-            Text(title).font(.system(size: 13 * s, weight: .semibold)).foregroundColor(primary)
-            content()
-        }
-        .padding(.horizontal, 14 * s)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: h * s)
-        .background(GlassPlate(radius: min(h * s / 2, 24 * s)))
-    }
 }
-
-// MARK: - Quick toggles
 
 struct TogglesWidgetView: View {
     @ObservedObject var c = SystemControls.shared
@@ -336,19 +447,25 @@ struct TogglesWidgetView: View {
     let s: CGFloat
 
     var body: some View {
-        let gap: CGFloat = 13
+        let gap: CGFloat = 15
         let d = min((size.width - gap) / 2, (size.height - gap) / 2)
         VStack(spacing: gap * s) {
             HStack(spacing: gap * s) {
-                CCCircleButton(s: s, size: d, symbol: "circle.lefthalf.filled", on: c.darkMode, action: c.toggleDarkMode)
-                CCCircleButton(s: s, size: d, symbol: sfSymbol("cup.and.heat.waves.fill", "cup.and.saucer.fill", "sun.max.fill"), on: c.keepAwake, action: c.toggleKeepAwake)
+                button(.darkMode, d)
+                button(.keepAwake, d)
             }
             HStack(spacing: gap * s) {
-                CCCircleButton(s: s, size: d, symbol: "camera.viewfinder", on: false, action: c.screenshot)
-                CCCircleButton(s: s, size: d, symbol: "lock.fill", on: false, action: c.lockScreen)
+                button(.screenshot, d)
+                button(.lock, d)
             }
         }
         .frame(width: size.width * s, height: size.height * s)
+    }
+
+    private func button(_ k: WidgetKind, _ d: CGFloat) -> some View {
+        CCCircleButton(s: s, size: d, glyph: ControlCenterContent.toggleGlyph(k),
+                       on: k == .darkMode ? c.darkMode : (k == .keepAwake ? c.keepAwake : false),
+                       action: ControlCenterContent.toggleAction(k, c))
     }
 }
 
@@ -388,7 +505,6 @@ struct MultiBatteryView: View {
         let devices = Array(battery.devices.prefix(limit))
         Group {
             if size.width >= 300 || devices.count <= 2 {
-                // Wide: rings in a row with percentages, like Apple's medium battery widget.
                 HStack(spacing: 0) {
                     ForEach(devices) { d in
                         VStack(spacing: 10) {
@@ -401,7 +517,6 @@ struct MultiBatteryView: View {
                 }
                 .frame(maxHeight: .infinity)
             } else {
-                // Small: 2×2 grid of rings.
                 let cols = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
                 LazyVGrid(columns: cols, spacing: 12) {
                     ForEach(devices) { d in

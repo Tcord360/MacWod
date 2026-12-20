@@ -19,6 +19,12 @@ struct SettingsView: View {
                         Text(v.name).tag(v.id)
                     }
                 }
+                Picker("Control Center glass", selection: $s.ccGlassVariant) {
+                    Text("Control Center (Apple's)").tag(8)
+                    ForEach(AppSettings.glassVariants.filter { $0.id != 8 }, id: \.id) { v in
+                        Text(v.name).tag(v.id)
+                    }
+                }
                 Toggle("Keep glass clear (no frosted inactive look)", isOn: $s.keepGlassActive)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -70,11 +76,11 @@ struct SettingsView: View {
             }
 
             Section {
-                ForEach(WidgetKind.controlCenter, id: \.self) { k in Toggle(k.title, isOn: visible(k)) }
+                ForEach(WidgetKind.controlCenter + WidgetKind.modules, id: \.self) { k in Toggle(k.title, isOn: visible(k)) }
             } header: {
                 Text("Control Center")
             } footer: {
-                Text("Clickable Control Center modules in the same glass. Toggling Dark Mode asks once for permission to control System Events, and Now Playing asks once per player (Music, Spotify). Brightness works on the built-in display.")
+                Text("Easiest: press Edit Widgets and drag them out of the gallery. Groups or single pieces. Toggling Dark Mode asks once for permission to control System Events, and Now Playing asks once per player (Music, Spotify). Brightness works on the built-in display.")
             }
 
             Section {

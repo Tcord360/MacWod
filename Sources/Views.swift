@@ -236,5 +236,8 @@ struct WeatherWidgetView: View {
 
 /// Hosting view that reacts to the first click even though widget windows never become key.
 final class ClickHostingView<V: View>: NSHostingView<V> {
+    /// Right-click menu (Edit Widgets / Style / Remove).
+    var menuProvider: (() -> NSMenu?)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() ?? super.menu(for: event) }
 }

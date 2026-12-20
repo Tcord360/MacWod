@@ -3,17 +3,19 @@ import SwiftUI
 import Combine
 
 enum WidgetKind: String, CaseIterable {
-    case calendar, battery, weather, connectivity, nowPlaying, sliders, toggles
+    // Classic widgets
+    case calendar, battery, weather
+    // Control Center groups
+    case connectivity, nowPlaying, sliders, toggles
+    // Single Control Center pieces
+    case wifi, bluetooth, airdrop, display, sound, darkMode, keepAwake, screenshot, lock
 
     static let small: CGFloat = 165
     static let gap: CGFloat = 15
 
-    var size: NSSize {
-        switch self {
-        case .weather, .sliders: return NSSize(width: Self.small * 2 + Self.gap, height: Self.small)
-        default: return NSSize(width: Self.small, height: Self.small)
-        }
-    }
+    static let classic: [WidgetKind] = [.calendar, .battery, .weather]
+    static let controlCenter: [WidgetKind] = [.connectivity, .nowPlaying, .sliders, .toggles]
+    static let modules: [WidgetKind] = [.wifi, .bluetooth, .airdrop, .display, .sound, .darkMode, .keepAwake, .screenshot, .lock]
 
     var title: String {
         switch self {
@@ -24,17 +26,45 @@ enum WidgetKind: String, CaseIterable {
         case .nowPlaying: return "Now Playing"
         case .sliders: return "Display & Sound"
         case .toggles: return "Quick Toggles"
+        case .wifi: return "Wi-Fi"
+        case .bluetooth: return "Bluetooth"
+        case .airdrop: return "AirDrop"
+        case .display: return "Display"
+        case .sound: return "Sound"
+        case .darkMode: return "Dark Mode"
+        case .keepAwake: return "Keep Awake"
+        case .screenshot: return "Screenshot"
+        case .lock: return "Lock Screen"
         }
     }
 
-    /// Classic widgets sit on one big glass panel; Control Center widgets are made of
-    /// separate glass pieces and take clicks.
-    var isControlCenter: Bool {
+    /// Control Center pieces: separate glass, clickable, half-size grid.
+    var isControlCenter: Bool { !Self.classic.contains(self) }
+    var isFine: Bool { isControlCenter }
+
+    /// Default grid slot (col, row, cols, rows), in fine cells for Control Center pieces.
+    var defaultSlot: (Int, Int, Int, Int) {
         switch self {
-        case .connectivity, .nowPlaying, .sliders, .toggles: return true
-        default: return false
+        case .calendar: return (0, 0, 1, 1)
+        case .battery: return (1, 0, 1, 1)
+        case .weather: return (0, 1, 2, 1)
+        case .connectivity: return (0, 4, 2, 3)
+        case .nowPlaying: return (2, 4, 2, 2)
+        case .toggles: return (4, 0, 2, 2)
+        case .sliders: return (4, 2, 4, 2)
+        case .wifi, .bluetooth, .airdrop: return (0, 8, 2, 1)
+        case .display, .sound: return (0, 8, 4, 1)
+        case .darkMode, .keepAwake, .screenshot, .lock: return (0, 8, 1, 1)
         }
     }
+
+    /// The size the content is designed at; resizing scales from this.
+    var baseSize: NSSize {
+        let (_, _, c, r) = defaultSlot
+        return Grid.size(cols: c, rows: r, fine: isFine)
+    }
+
+    var size: NSSize { baseSize }
 
     /// Looks you can switch between with the top-right button in edit mode.
     var styles: [(id: String, name: String)] {
@@ -46,22 +76,8 @@ enum WidgetKind: String, CaseIterable {
         case .nowPlaying: return [("full", "Artwork & Controls"), ("controls", "Controls Only")]
         case .sliders: return [("both", "Display & Sound"), ("display", "Display Only"), ("sound", "Sound Only")]
         case .toggles: return [("four", "Four Toggles"), ("two", "Dark Mode & Keep Awake")]
-        }
-    }
-
-    static let classic: [WidgetKind] = [.calendar, .battery, .weather]
-    static let controlCenter: [WidgetKind] = [.connectivity, .nowPlaying, .sliders, .toggles]
-
-    /// Default grid slot: (col, row, cols, rows)
-    var defaultSlot: (Int, Int, Int, Int) {
-        switch self {
-        case .calendar: return (0, 0, 1, 1)
-        case .battery: return (1, 0, 1, 1)
-        case .weather: return (0, 1, 2, 1)
-        case .connectivity: return (0, 2, 1, 1)
-        case .nowPlaying: return (1, 2, 1, 1)
-        case .toggles: return (2, 0, 1, 1)
-        case .sliders: return (2, 1, 2, 1)
+        case .wifi, .bluetooth, .airdrop: return [("pill", "Button with Label"), ("icon", "Icon Only")]
+        default: return [("default", "Default")]
         }
     }
 }
@@ -85,6 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var galleryDragOffset = NSPoint.zero
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Layout v2: the Wi-Fi group got Apple's taller proportions; drop its old saved size.
+        if defaults.integer(forKey: "layoutVersion") < 2 {
+            defaults.removeObject(forKey: "frame.connectivity")
+            defaults.set(2, forKey: "layoutVersion")
+        }
         clock.start()
         battery.start()
         weather.start()
@@ -119,10 +140,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         // Glass look changes: apply live.
         Publishers.MergeMany(
             settings.$glassVariant.map { _ in () }.eraseToAnyPublisher(),
+            settings.$ccGlassVariant.map { _ in () }.eraseToAnyPublisher(),
             settings.$tint.map { _ in () }.eraseToAnyPublisher(),
             settings.$cornerRadius.map { _ in () }.eraseToAnyPublisher()
         )
-        .dropFirst(3)
+        .dropFirst(4)
         .receive(on: DispatchQueue.main)
         .sink { [weak self] in self?.reapplyGlass() }
         .store(in: &bag)
@@ -239,11 +261,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 3)
     }
 
-    /// Control Center widgets sit just above the desktop icons so they can be clicked;
-    /// classic widgets sit below the icons like Apple's.
+    /// Widgets sit just above the desktop icons so they can be clicked and right-clicked.
     private func level(for k: WidgetKind, editing: Bool) -> NSWindow.Level {
-        if editing { return editLevel }
-        return k.isControlCenter ? NSWindow.Level(rawValue: editLevel.rawValue - 2) : normalLevel
+        editing ? editLevel : NSWindow.Level(rawValue: editLevel.rawValue - 2)
     }
 
     /// The live widget content (also used, smaller, for the gallery previews).
@@ -255,20 +275,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             return AnyView(ScaledWidget { size in BatterySwitcher(battery: self.battery, size: size) })
         case .weather:
             return AnyView(ScaledWidget { size in WeatherStyled(weather: self.weather, designWidth: size.width) })
-        case .connectivity:
-            return AnyView(RealScaled { size, s in ConnectivityStyled(size: size, s: s) })
-        case .nowPlaying:
-            return AnyView(RealScaled { size, s in NowPlayingStyled(size: size, s: s) })
-        case .sliders:
-            return AnyView(RealScaled { size, s in SlidersStyled(size: size, s: s) })
-        case .toggles:
-            return AnyView(RealScaled { size, s in TogglesStyled(size: size, s: s) })
+        default:
+            return AnyView(RealScaled(base: k.baseSize) { size, s in ControlCenterContent(kind: k, size: size, s: s) })
         }
     }
 
     private func galleryPreview(_ k: WidgetKind) -> AnyView {
         if k.isControlCenter { return widgetContent(k) }
-        return AnyView(widgetContent(k).background(GlassPlate(radius: 122 * 24 / 165)))
+        return AnyView(widgetContent(k).background(GlassPlate(radius: 24 * Gallery.scale, controlCenter: false)))
     }
 
     private func buildWindow(_ k: WidgetKind, frame given: NSRect? = nil) {
@@ -279,11 +293,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         w.hasShadow = false
         w.level = level(for: k, editing: state.editMode)
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
-        w.ignoresMouseEvents = !(state.editMode || k.isControlCenter)
+        w.ignoresMouseEvents = false
         w.isReleasedWhenClosed = false
         w.appearance = NSAppearance(named: .darkAqua)
 
-        let content: NSView = ClickHostingView(rootView: widgetContent(k))
+        let host = ClickHostingView(rootView: widgetContent(k))
+        host.menuProvider = { [weak self] in self?.contextMenu(k) }
+        let content: NSView = host
 
         let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
         if k.isControlCenter {
@@ -304,14 +320,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         overlay.isHidden = !state.editMode
         overlay.onChanged = { [weak self, weak w] f, mode in
             guard let self = self, let w = w else { return }
-            self.dropFeedback(w, f, allowRemove: mode == .move)
+            self.dropFeedback(k, w, f, allowRemove: mode == .move)
         }
         overlay.onEnded = { [weak self, weak w] f, mode in
             guard let self = self, let w = w else { return }
             self.finishDrop(k, w, f, allowRemove: mode == .move)
         }
+        overlay.minSize = Grid.freeMin(fine: k.isFine)
         overlay.onRemove = { [weak self] in self?.removeWidget(k) }
-        overlay.onStyle = { [weak self] button in self?.showStyleMenu(k, from: button) }
+        if k.styles.count > 1 {
+            overlay.onStyle = { [weak self] button in self?.showStyleMenu(k, from: button) }
+        }
         container.addSubview(overlay)
 
         w.contentView = container
@@ -344,7 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func defaultFrame(_ k: WidgetKind) -> NSRect {
         let (c, r, cs, rs) = k.defaultSlot
-        return Grid.snap(Grid.frame(col: c, row: r, cols: cs, rows: rs))
+        return Grid.snap(Grid.frame(col: c, row: r, cols: cs, rows: rs, fine: k.isFine), fine: k.isFine)
     }
 
     private func onScreen(_ r: NSRect) -> Bool {
@@ -375,7 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if on { showGallery() } else { gallery?.hide() }
         for (k, w) in windows {
             w.level = level(for: k, editing: on)
-            w.ignoresMouseEvents = !(on || k.isControlCenter)
+            w.ignoresMouseEvents = false
             overlays[k]?.isHidden = !on
             if let cv = w.contentView { w.invalidateCursorRects(for: cv) }
         }
@@ -407,14 +426,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func isOverGallery() -> Bool { gallery?.contains(NSEvent.mouseLocation) ?? false }
 
     /// Live feedback while a widget is being dragged (from the desktop or out of the gallery).
-    private func dropFeedback(_ w: NSWindow, _ f: NSRect, allowRemove: Bool) {
+    private func dropFeedback(_ k: WidgetKind, _ w: NSWindow, _ f: NSRect, allowRemove: Bool) {
         if allowRemove && isOverGallery() {
             ghost.hide()
             if w.alphaValue > 0.5 { NSAnimationContext.runAnimationGroup { c in c.duration = 0.12; w.animator().alphaValue = 0.45 } }
             return
         }
         if w.alphaValue < 0.99 { NSAnimationContext.runAnimationGroup { c in c.duration = 0.12; w.animator().alphaValue = 1 } }
-        if settings.freeEdit { ghost.hide() } else { ghost.show(Grid.snap(f)) }
+        if settings.freeEdit { ghost.hide() } else { ghost.show(Grid.snap(f, fine: k.isFine)) }
     }
 
     private func finishDrop(_ k: WidgetKind, _ w: NSWindow, _ f: NSRect, allowRemove: Bool) {
@@ -424,7 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if settings.freeEdit {
             saveFrame(k, f, free: true)
         } else {
-            let target = Grid.snap(f)
+            let target = Grid.snap(f, fine: k.isFine)
             animateWindow(w, to: target)
             saveFrame(k, target, free: false)
         }
@@ -444,7 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         guard let w = windows[k] else { return }
         let f = NSRect(origin: NSPoint(x: m.x - galleryDragOffset.x, y: m.y - galleryDragOffset.y), size: w.frame.size)
         w.setFrame(f, display: true)
-        dropFeedback(w, f, allowRemove: true)
+        dropFeedback(k, w, f, allowRemove: true)
     }
 
     private func galleryDragEnded(_ k: WidgetKind) {
@@ -459,9 +478,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let (_, _, cols, rows) = k.defaultSlot
         let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
         var target = defaultFrame(k)
-        search: for row in 0..<12 {
-            for col in 0..<16 {
-                let f = Grid.frame(col: col, row: row, cols: cols, rows: rows)
+        search: for row in 0..<24 {
+            for col in 0..<32 {
+                let f = Grid.frame(col: col, row: row, cols: cols, rows: rows, fine: k.isFine)
                 guard vf.contains(f) else { continue }
                 let blocked = windows.values.contains { $0.frame.insetBy(dx: 2, dy: 2).intersects(f) }
                     || (gallery?.frame.intersects(f) ?? false)
@@ -494,6 +513,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self.removeWindow(k)
             self.settings.setVisible(k, false)
         })
+    }
+
+    /// Right-click menu on a widget (outside edit mode).
+    private func contextMenu(_ k: WidgetKind) -> NSMenu? {
+        guard !state.editMode else { return nil }
+        let menu = NSMenu()
+        let header = NSMenuItem(title: k.title, action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        menu.addItem(item("Edit Widgets", #selector(toggleEdit)))
+        if k.styles.count > 1 {
+            let styleItem = NSMenuItem(title: "Style", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for st in k.styles {
+                let i = NSMenuItem(title: st.name, action: #selector(pickStyle(_:)), keyEquivalent: "")
+                i.target = self
+                i.representedObject = [k.rawValue, st.id]
+                i.state = settings.style(k) == st.id ? .on : .off
+                sub.addItem(i)
+            }
+            styleItem.submenu = sub
+            menu.addItem(styleItem)
+        }
+        menu.addItem(.separator())
+        let remove = item("Remove Widget", #selector(removeFromMenu(_:)))
+        remove.representedObject = k.rawValue
+        menu.addItem(remove)
+        return menu
+    }
+
+    @objc private func removeFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let k = WidgetKind(rawValue: raw) else { return }
+        removeWidget(k)
     }
 
     private func showStyleMenu(_ k: WidgetKind, from view: NSView) {

@@ -152,21 +152,20 @@ struct ConnectivityStyled: View {
     }
 
     private var icons: some View {
-        let gap: CGFloat = 12
+        let gap: CGFloat = 15
         let wide = size.width >= size.height * 1.6
         let d = wide ? min((size.width - gap * 2) / 3, size.height) : min((size.width - gap) / 2, (size.height - gap) / 2)
-        let wifi = CCCircleButton(s: s, size: d, symbol: "wifi", on: c.wifiOn, action: c.toggleWiFi)
-        let bt = CCCircleButton(s: s, size: d, symbol: "", on: c.bluetoothOn, bluetooth: true, action: c.toggleBluetooth)
-        let air = CCCircleButton(s: s, size: d,
-                                 symbol: sfSymbol("airdrop", "dot.radiowaves.up.forward", "antenna.radiowaves.left.and.right"),
-                                 on: c.airDropMode != "Receiving Off", action: c.openAirDrop)
+        let items = [WidgetKind.wifi, .bluetooth, .airdrop].map { ConnItem.make($0, c) }
+        func button(_ i: Int) -> CCCircleButton {
+            CCCircleButton(s: s, size: d, glyph: items[i].glyph, on: items[i].on, action: items[i].action)
+        }
         return Group {
             if wide {
-                HStack(spacing: gap * s) { wifi; bt; air }
+                HStack(spacing: gap * s) { button(0); button(1); button(2) }
             } else {
                 VStack(spacing: gap * s) {
-                    HStack(spacing: gap * s) { wifi; bt }
-                    air
+                    HStack(spacing: gap * s) { button(0); button(1) }
+                    button(2)
                 }
             }
         }
@@ -184,11 +183,12 @@ struct TogglesStyled: View {
         let st = settings.style(.toggles)
         ZStack {
             if st == "two" {
-                let gap: CGFloat = 13
                 let wide = size.width >= size.height
-                let d = wide ? min((size.width - gap) / 2, size.height) : min(size.width, (size.height - gap) / 2)
-                let a = CCCircleButton(s: s, size: d, symbol: "circle.lefthalf.filled", on: c.darkMode, action: c.toggleDarkMode)
-                let b = CCCircleButton(s: s, size: d, symbol: sfSymbol("cup.and.heat.waves.fill", "cup.and.saucer.fill", "sun.max.fill"),
+                let d = wide ? min((size.width - 15) / 2, size.height) : min(size.width, (size.height - 15) / 2)
+                let gap: CGFloat = 15
+                let a = CCCircleButton(s: s, size: d, glyph: ControlCenterContent.toggleGlyph(.darkMode),
+                                       on: c.darkMode, action: c.toggleDarkMode)
+                let b = CCCircleButton(s: s, size: d, glyph: ControlCenterContent.toggleGlyph(.keepAwake),
                                        on: c.keepAwake, action: c.toggleKeepAwake)
                 Group {
                     if wide { HStack(spacing: gap * s) { a; b } } else { VStack(spacing: gap * s) { a; b } }

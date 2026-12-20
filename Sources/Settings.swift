@@ -8,7 +8,7 @@ final class AppSettings: ObservableObject {
 
     /// Private NSGlassEffectView variants (macOS 26). 4 = "widgets", what Apple's desktop widgets use.
     static let glassVariants: [(id: Int, name: String)] = [
-        (4, "Widgets (native Apple widget glass)"),
+        (4, "Widgets (Apple's widget glass)"),
         (1, "Clear"),
         (0, "Regular"),
         (9, "Notification Center"),
@@ -21,6 +21,8 @@ final class AppSettings: ObservableObject {
     ]
 
     @Published var glassVariant: Int { didSet { d.set(glassVariant, forKey: "glassVariant") } }
+    /// Glass for the Control Center pieces. 8 = Apple's own Control Center glass.
+    @Published var ccGlassVariant: Int { didSet { d.set(ccGlassVariant, forKey: "ccGlassVariant") } }
     /// Stops macOS from switching the glass to its flat, frosted "inactive window" look.
     @Published var keepGlassActive: Bool { didSet { d.set(keepGlassActive, forKey: "keepGlassActive") } }
     /// -0.3 (lighter) … 0 (none) … 0.4 (darker)
@@ -52,6 +54,7 @@ final class AppSettings: ObservableObject {
 
     private init() {
         glassVariant = d.object(forKey: "glassVariant") as? Int ?? 4
+        ccGlassVariant = d.object(forKey: "ccGlassVariant") as? Int ?? 8
         keepGlassActive = d.object(forKey: "keepGlassActive") as? Bool ?? true
         tint = d.object(forKey: "tint") as? Double ?? 0
         cornerRadius = d.object(forKey: "cornerRadius") as? Double ?? 24
@@ -77,6 +80,7 @@ final class AppSettings: ObservableObject {
 
     func resetGlass() {
         glassVariant = 4
+        ccGlassVariant = 8
         keepGlassActive = true
         tint = 0
         cornerRadius = 24

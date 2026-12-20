@@ -11,8 +11,16 @@ enum Grid {
     static let margin: CGFloat = 20
     static let maxCells = 4
 
-    static let freeMin = NSSize(width: 110, height: 110)
+    /// Control Center pieces use a half-size grid (75-pt cells, same 15-pt gap) that lines
+    /// up exactly with the widget grid: 2 fine cells + gap = 1 widget cell.
+    static let fineCell: CGFloat = 75
+    static let finePitch: CGFloat = fineCell + gap
+    static let maxFineCells = 8
+
+    static func pitch(fine: Bool) -> CGFloat { fine ? finePitch : pitch }
+
     static let freeMax = NSSize(width: CGFloat(maxCells) * pitch - gap, height: CGFloat(maxCells) * pitch - gap)
+    static func freeMin(fine: Bool) -> NSSize { fine ? NSSize(width: 44, height: 44) : NSSize(width: 110, height: 110) }
 
     static func screen(for r: NSRect) -> NSScreen? {
         NSScreen.screens.max(by: { area($0.frame.intersection(r)) < area($1.frame.intersection(r)) })
@@ -21,35 +29,39 @@ enum Grid {
 
     private static func area(_ r: NSRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
 
-    static func size(cols: Int, rows: Int) -> NSSize {
-        NSSize(width: CGFloat(cols) * pitch - gap, height: CGFloat(rows) * pitch - gap)
+    static func size(cols: Int, rows: Int, fine: Bool = false) -> NSSize {
+        let p = pitch(fine: fine)
+        return NSSize(width: CGFloat(cols) * p - gap, height: CGFloat(rows) * p - gap)
     }
 
     /// A frame at grid position (col,row) with the given span, on the main screen.
-    static func frame(col: Int, row: Int, cols: Int, rows: Int) -> NSRect {
+    static func frame(col: Int, row: Int, cols: Int, rows: Int, fine: Bool = false) -> NSRect {
         let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let s = size(cols: cols, rows: rows)
-        return NSRect(x: vf.minX + margin + CGFloat(col) * pitch,
-                      y: vf.maxY - margin - CGFloat(row) * pitch - s.height,
+        let s = size(cols: cols, rows: rows, fine: fine)
+        let p = pitch(fine: fine)
+        return NSRect(x: vf.minX + margin + CGFloat(col) * p,
+                      y: vf.maxY - margin - CGFloat(row) * p - s.height,
                       width: s.width, height: s.height)
     }
 
     /// Nearest grid slot and whole-cell size for any frame.
-    static func snap(_ f: NSRect) -> NSRect {
+    static func snap(_ f: NSRect, fine: Bool = false) -> NSRect {
         let vf = screen(for: f)?.visibleFrame ?? f
         let left = vf.minX + margin
         let top = vf.maxY - margin
+        let p = pitch(fine: fine)
+        let maxC = fine ? maxFineCells : maxCells
 
-        let cols = clamp(Int(((f.width + gap) / pitch).rounded()), 1, maxCells)
-        let rows = clamp(Int(((f.height + gap) / pitch).rounded()), 1, maxCells)
-        let s = size(cols: cols, rows: rows)
+        let cols = clamp(Int(((f.width + gap) / p).rounded()), 1, maxC)
+        let rows = clamp(Int(((f.height + gap) / p).rounded()), 1, maxC)
+        let s = size(cols: cols, rows: rows, fine: fine)
 
-        let maxCol = max(0, Int(floor((vf.width - 2 * margin - s.width) / pitch + 0.001)))
-        let maxRow = max(0, Int(floor((vf.height - 2 * margin - s.height) / pitch + 0.001)))
-        let col = clamp(Int(((f.minX - left) / pitch).rounded()), 0, maxCol)
-        let row = clamp(Int(((top - f.maxY) / pitch).rounded()), 0, maxRow)
+        let maxCol = max(0, Int(floor((vf.width - 2 * margin - s.width) / p + 0.001)))
+        let maxRow = max(0, Int(floor((vf.height - 2 * margin - s.height) / p + 0.001)))
+        let col = clamp(Int(((f.minX - left) / p).rounded()), 0, maxCol)
+        let row = clamp(Int(((top - f.maxY) / p).rounded()), 0, maxRow)
 
-        return NSRect(x: left + CGFloat(col) * pitch, y: top - CGFloat(row) * pitch - s.height,
+        return NSRect(x: left + CGFloat(col) * p, y: top - CGFloat(row) * p - s.height,
                       width: s.width, height: s.height)
     }
 
@@ -111,18 +123,24 @@ final class DragOverlay: NSView {
     var onChanged: ((NSRect, Mode) -> Void)?
     var onEnded: ((NSRect, Mode) -> Void)?
     var onRemove: (() -> Void)?
-    var onStyle: ((NSView) -> Void)?
+    var onStyle: ((NSView) -> Void)? { didSet { styleButton.isHidden = onStyle == nil } }
+    var minSize = Grid.freeMin(fine: false)
 
     private let removeButton = EditButton(symbol: "minus")
     private let styleButton = EditButton(symbol: "ellipsis")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        let inset: CGFloat = 7
-        removeButton.frame.origin = NSPoint(x: inset, y: frame.height - inset - 24)
+        let small = min(frame.width, frame.height) < 100
+        let b: CGFloat = small ? 20 : 24
+        let inset: CGFloat = small ? 3 : 7
+        removeButton.frame.size = NSSize(width: b, height: b)
+        styleButton.frame.size = NSSize(width: b, height: b)
+        styleButton.isHidden = true
+        removeButton.frame.origin = NSPoint(x: inset, y: frame.height - inset - b)
         removeButton.autoresizingMask = [.maxXMargin, .minYMargin]
         removeButton.action = { [weak self] _ in self?.onRemove?() }
-        styleButton.frame.origin = NSPoint(x: frame.width - inset - 24, y: frame.height - inset - 24)
+        styleButton.frame.origin = NSPoint(x: frame.width - inset - b, y: frame.height - inset - b)
         styleButton.autoresizingMask = [.minXMargin, .minYMargin]
         styleButton.action = { [weak self] b in self?.onStyle?(b) }
         addSubview(removeButton)
@@ -183,8 +201,8 @@ final class DragOverlay: NSView {
             f.origin.y += dy
         case .resize:
             // Top-left stays put; bottom-right follows the mouse.
-            let width = min(max(startFrame.width + dx, Grid.freeMin.width), Grid.freeMax.width)
-            let height = min(max(startFrame.height - dy, Grid.freeMin.height), Grid.freeMax.height)
+            let width = min(max(startFrame.width + dx, minSize.width), Grid.freeMax.width)
+            let height = min(max(startFrame.height - dy, minSize.height), Grid.freeMax.height)
             f = NSRect(x: startFrame.minX, y: startFrame.maxY - height, width: width, height: height)
         }
         w.setFrame(f, display: true)

@@ -22,11 +22,22 @@ final class WidgetGlassView: NSGlassEffectView {
 #endif
 
 private var fixedRadiusKey: UInt8 = 0
+private var controlCenterKey: UInt8 = 0
 
 enum Glass {
     /// Pin a glass view to its own corner radius (pills, circles) instead of the widget setting.
     static func setFixedRadius(_ view: NSView, _ r: CGFloat?) {
         objc_setAssociatedObject(view, &fixedRadiusKey, r.map { NSNumber(value: Double($0)) }, .OBJC_ASSOCIATION_RETAIN)
+    }
+
+    /// Mark a glass view as a Control Center piece (uses the Control Center glass setting).
+    static func setControlCenter(_ view: NSView, _ on: Bool) {
+        objc_setAssociatedObject(view, &controlCenterKey, NSNumber(value: on), .OBJC_ASSOCIATION_RETAIN)
+    }
+
+    private static func variant(for view: NSView) -> Int {
+        let cc = (objc_getAssociatedObject(view, &controlCenterKey) as? NSNumber)?.boolValue ?? false
+        return cc ? AppSettings.shared.ccGlassVariant : AppSettings.shared.glassVariant
     }
 
     private static func radius(for view: NSView) -> CGFloat {
@@ -70,8 +81,9 @@ enum Glass {
         if #available(macOS 26.0, *), let g = view as? NSGlassEffectView {
             WidgetGlassView.keepActive = s.keepGlassActive
             g.cornerRadius = radius(for: g)
-            g.style = s.glassVariant == 0 ? .regular : .clear
-            setPrivateInt(g, "_variant", s.glassVariant)
+            let v = variant(for: g)
+            g.style = v == 0 ? .regular : .clear
+            setPrivateInt(g, "_variant", v)
             if s.keepGlassActive { setPrivateInt(g, "_subduedState", 0) }
             if s.tint > 0.001 {
                 g.tintColor = NSColor.black.withAlphaComponent(CGFloat(s.tint))

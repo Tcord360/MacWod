@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+enum Gallery {
+    /// Previews are the real widgets at this scale.
+    static let scale: CGFloat = 122.0 / 165.0
+    static let innerWidth: CGFloat = GalleryPanel.width - 36
+}
+
 /// Callbacks from the gallery to the app.
 struct GalleryActions {
     var preview: (WidgetKind) -> AnyView
@@ -112,7 +118,6 @@ private struct GalleryView: View {
     @ObservedObject var state: AppState
     let actions: GalleryActions
 
-    private let small: CGFloat = 122
     private let gap: CGFloat = 12
 
     var body: some View {
@@ -134,6 +139,7 @@ private struct GalleryView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     section("Widgets", WidgetKind.classic)
                     section("Control Center", WidgetKind.controlCenter)
+                    section("Control Center Pieces", WidgetKind.modules)
                 }
                 .padding(.bottom, 8)
             }
@@ -147,21 +153,26 @@ private struct GalleryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private func isWide(_ k: WidgetKind) -> Bool { k.defaultSlot.2 > 1 }
+    private func previewSize(_ k: WidgetKind) -> CGSize {
+        let b = k.baseSize
+        let s = min(Gallery.scale, Gallery.innerWidth / b.width)
+        return CGSize(width: b.width * s, height: b.height * s)
+    }
 
-    /// Small widgets two per row, wide widgets on their own row.
+    /// Packs previews into rows that fit the sidebar.
     private func rows(_ kinds: [WidgetKind]) -> [[WidgetKind]] {
         var out: [[WidgetKind]] = []
-        var pending: [WidgetKind] = []
+        var row: [WidgetKind] = []
+        var used: CGFloat = 0
         for k in kinds {
-            if isWide(k) {
-                out.append([k])
-            } else {
-                pending.append(k)
-                if pending.count == 2 { out.append(pending); pending = [] }
+            let w = max(previewSize(k).width, 60)
+            if !row.isEmpty && used + gap + w > Gallery.innerWidth + 0.5 {
+                out.append(row); row = []; used = 0
             }
+            used += (row.isEmpty ? 0 : gap) + w
+            row.append(k)
         }
-        if !pending.isEmpty { out.append(pending) }
+        if !row.isEmpty { out.append(row) }
         return out
     }
 
@@ -180,12 +191,12 @@ private struct GalleryView: View {
 
     private func item(_ k: WidgetKind) -> some View {
         let onDesktop = s.isVisible(k)
-        let w = isWide(k) ? small * 2 + gap : small
-        let radius = small * 24 / 165
+        let size = previewSize(k)
+        let w = max(size.width, 60)
         return VStack(spacing: 6) {
             actions.preview(k)
-                .frame(width: w, height: small)
-                .clipShape(RoundedRectangle(cornerRadius: radius))
+                .frame(width: size.width, height: size.height)
+                .frame(width: w)
                 .allowsHitTesting(false)
                 .overlay(alignment: .topTrailing) {
                     if onDesktop {
