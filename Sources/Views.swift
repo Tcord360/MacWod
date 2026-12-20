@@ -234,20 +234,6 @@ struct WeatherWidgetView: View {
     }
 }
 
-/// Single big ring for just this Mac; rings for every device once Bluetooth devices report a battery.
-struct BatterySwitcher: View {
-    @ObservedObject var battery: BatteryModel
-    let size: CGSize
-
-    var body: some View {
-        if battery.devices.count > 1 {
-            MultiBatteryView(battery: battery, size: size)
-        } else {
-            BatteryWidgetView(battery: battery)
-        }
-    }
-}
-
 /// Hosting view that reacts to the first click even though widget windows never become key.
 final class ClickHostingView<V: View>: NSHostingView<V> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

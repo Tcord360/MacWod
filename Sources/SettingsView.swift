@@ -258,5 +258,6 @@ struct RefreshSlider: View {
 /// Runtime state shared between the menu, the Settings window and the widget windows.
 final class AppState: ObservableObject {
     @Published var editMode = false
+    @Published var draggingFromGallery: WidgetKind? = nil
     @Published var resetPositionsRequest = 0
 }

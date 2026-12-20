@@ -56,13 +56,80 @@ enum Grid {
     private static func clamp(_ v: Int, _ lo: Int, _ hi: Int) -> Int { min(max(v, lo), hi) }
 }
 
+/// Small round button used for the remove (−) and style (…) controls in edit mode.
+final class EditButton: NSView {
+    var action: ((EditButton) -> Void)?
+    private let symbol: String
+    private var pressed = false { didSet { needsDisplay = true } }
+
+    init(symbol: String) {
+        self.symbol = symbol
+        super.init(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.75, dy: 0.75))
+        NSColor(white: pressed ? 0.32 : 0.2, alpha: 0.92).setFill()
+        circle.fill()
+        NSColor(white: 1, alpha: 0.3).setStroke()
+        circle.lineWidth = 1
+        circle.stroke()
+        let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .bold)
+        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(cfg) {
+            let tinted = NSImage(size: img.size, flipped: false) { r in
+                img.draw(in: r)
+                NSColor.white.set()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            let r = NSRect(x: (bounds.width - img.size.width) / 2, y: (bounds.height - img.size.height) / 2,
+                           width: img.size.width, height: img.size.height)
+            tinted.draw(in: r)
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseDragged(with event: NSEvent) {
+        pressed = bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressed = false
+        if inside { action?(self) }
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
 /// Transparent overlay shown in edit mode: drag anywhere to move, drag the
-/// bottom-right handle to resize.
+/// bottom-right handle to resize, − to remove, … to change the look.
 final class DragOverlay: NSView {
     enum Mode { case move, resize }
 
     var onChanged: ((NSRect, Mode) -> Void)?
     var onEnded: ((NSRect, Mode) -> Void)?
+    var onRemove: (() -> Void)?
+    var onStyle: ((NSView) -> Void)?
+
+    private let removeButton = EditButton(symbol: "minus")
+    private let styleButton = EditButton(symbol: "ellipsis")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let inset: CGFloat = 7
+        removeButton.frame.origin = NSPoint(x: inset, y: frame.height - inset - 24)
+        removeButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        removeButton.action = { [weak self] _ in self?.onRemove?() }
+        styleButton.frame.origin = NSPoint(x: frame.width - inset - 24, y: frame.height - inset - 24)
+        styleButton.autoresizingMask = [.minXMargin, .minYMargin]
+        styleButton.action = { [weak self] b in self?.onStyle?(b) }
+        addSubview(removeButton)
+        addSubview(styleButton)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 
     private var mode = Mode.move
     private var startMouse = NSPoint.zero

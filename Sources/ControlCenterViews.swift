@@ -114,6 +114,7 @@ struct CCCircleButton: View {
     let size: CGFloat
     let symbol: String
     let on: Bool
+    var bluetooth = false
     let action: () -> Void
 
     var body: some View {
@@ -124,9 +125,14 @@ struct CCCircleButton: View {
                 } else {
                     GlassPlate(radius: size * s / 2)
                 }
-                Image(systemName: symbol)
-                    .font(.system(size: size * s * 0.36, weight: .semibold))
-                    .foregroundColor(on ? Color.black.opacity(0.85) : primary)
+                if bluetooth {
+                    BluetoothGlyph(color: on ? ccBlue : primary)
+                        .frame(width: size * s * 0.22, height: size * s * 0.38)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: size * s * 0.36, weight: .semibold))
+                        .foregroundColor(on ? Color.black.opacity(0.85) : primary)
+                }
             }
             .frame(width: size * s, height: size * s)
             .contentShape(Circle())
@@ -218,11 +224,13 @@ struct NowPlayingWidgetView: View {
     @ObservedObject var c = SystemControls.shared
     let size: CGSize
     let s: CGFloat
+    var showArtwork = true
 
     var body: some View {
         let np = c.nowPlaying
         let playing = np.title != nil
         VStack(alignment: .leading, spacing: 6 * s) {
+            if showArtwork {
             HStack(alignment: .top) {
                 Button(action: c.openPlayer) {
                     ZStack {
@@ -239,6 +247,7 @@ struct NowPlayingWidgetView: View {
                 .buttonStyle(PressStyle())
                 Spacer()
             }
+            }
             Spacer(minLength: 0)
             Text(playing ? (np.title ?? "") : "Not Playing")
                 .font(.system(size: 14 * s, weight: .semibold)).foregroundColor(primary).lineLimit(1)
@@ -249,12 +258,14 @@ struct NowPlayingWidgetView: View {
             HStack {
                 control("backward.fill", size: 15) { c.mediaCommand("previous track") }
                 Spacer()
-                control(np.isPlaying ? "pause.fill" : "play.fill", size: 22) { c.mediaCommand("playpause") }
+                control(np.isPlaying ? "pause.fill" : "play.fill", size: showArtwork ? 22 : 28) { c.mediaCommand("playpause") }
                 Spacer()
                 control("forward.fill", size: 15) { c.mediaCommand("next track") }
             }
             .padding(.horizontal, 6 * s)
+            .padding(.top, showArtwork ? 0 : 8 * s)
             .opacity(playing ? 1 : 0.55)
+            if !showArtwork { Spacer(minLength: 0) }
         }
         .padding(14 * s)
         .frame(width: size.width * s, height: size.height * s, alignment: .topLeading)
@@ -276,23 +287,30 @@ struct SlidersWidgetView: View {
     @ObservedObject var c = SystemControls.shared
     let size: CGSize
     let s: CGFloat
+    var showDisplay = true
+    var showSound = true
 
     var body: some View {
         let gap: CGFloat = 15
-        let h = (size.height - gap) / 2
+        let both = showDisplay && showSound
+        let h = both ? (size.height - gap) / 2 : size.height
         VStack(spacing: gap * s) {
+            if showDisplay {
             module("Display", h: h) {
                 CCSlider(s: s, value: c.brightness ?? 0, leading: "sun.min.fill", trailing: "sun.max.fill",
                          onChange: { c.setBrightness($0) })
                     .opacity(c.brightness == nil ? 0.4 : 1)
                     .allowsHitTesting(c.brightness != nil)
             }
+            }
+            if showSound {
             module("Sound", h: h) {
                 CCSlider(s: s, value: c.muted ? 0 : c.volume,
                          leading: c.muted ? "speaker.slash.fill" : "speaker.fill",
                          trailing: "speaker.wave.3.fill",
                          onTrailingTap: { c.toggleMute() },
                          onChange: { c.setVolume($0) })
+            }
             }
         }
         .frame(width: size.width * s, height: size.height * s, alignment: .top)
@@ -364,11 +382,12 @@ struct BatteryRing: View {
 struct MultiBatteryView: View {
     @ObservedObject var battery: BatteryModel
     let size: CGSize   // design size
+    var limit = 4
 
     var body: some View {
-        let devices = Array(battery.devices.prefix(4))
+        let devices = Array(battery.devices.prefix(limit))
         Group {
-            if size.width >= 300 {
+            if size.width >= 300 || devices.count <= 2 {
                 // Wide: rings in a row with percentages, like Apple's medium battery widget.
                 HStack(spacing: 0) {
                     ForEach(devices) { d in

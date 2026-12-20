@@ -1,0 +1,214 @@
+import AppKit
+import SwiftUI
+
+/// Callbacks from the gallery to the app.
+struct GalleryActions {
+    var preview: (WidgetKind) -> AnyView
+    var dragChanged: (WidgetKind) -> Void
+    var dragEnded: (WidgetKind) -> Void
+    var click: (WidgetKind) -> Void
+    var done: () -> Void
+}
+
+/// Frosted-glass sidebar shown in edit mode. Drag a widget out of it onto the desktop,
+/// click one to drop it in the first free spot, or drag a widget back onto it to remove it.
+final class GalleryPanel {
+    private final class Panel: NSPanel {
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+    }
+
+    static let width: CGFloat = 300
+    private let panel: NSPanel
+    private(set) var isShown = false
+
+    init(state: AppState, actions: GalleryActions) {
+        panel = Panel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 600),
+                      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        panel.appearance = NSAppearance(named: .darkAqua)
+
+        let host = ClickHostingView(rootView: GalleryView(state: state, actions: actions))
+        let container = NSView(frame: panel.contentRect(forFrameRect: panel.frame))
+        let bg = Self.frostedBackground()
+        bg.frame = container.bounds
+        bg.autoresizingMask = [.width, .height]
+        container.addSubview(bg)
+        host.frame = container.bounds
+        host.autoresizingMask = [.width, .height]
+        container.addSubview(host)
+        panel.contentView = container
+    }
+
+    private static func frostedBackground() -> NSView {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let g = WidgetGlassView()
+            g.style = .regular
+            g.cornerRadius = 26
+            g.contentView = NSView()
+            return g
+        }
+        #endif
+        let v = NSVisualEffectView()
+        v.material = .sidebar
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.wantsLayer = true
+        v.layer?.cornerRadius = 26
+        v.layer?.masksToBounds = true
+        return v
+    }
+
+    var frame: NSRect { panel.frame }
+
+    func contains(_ p: NSPoint) -> Bool { isShown && panel.frame.contains(p) }
+
+    private func targetFrame() -> NSRect {
+        let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        return NSRect(x: vf.maxX - Self.width - 12, y: vf.minY + 12, width: Self.width, height: vf.height - 24)
+    }
+
+    func show(level: NSWindow.Level) {
+        let target = targetFrame()
+        panel.level = level
+        if !isShown {
+            panel.setFrame(target.offsetBy(dx: 40, dy: 0), display: true)
+            panel.alphaValue = 0
+            panel.orderFront(nil)
+            animateWindow(panel, to: target, duration: 0.35)
+            NSAnimationContext.runAnimationGroup { c in
+                c.duration = 0.25
+                panel.animator().alphaValue = 1
+            }
+        }
+        isShown = true
+    }
+
+    func hide() {
+        guard isShown else { return }
+        isShown = false
+        let f = panel.frame
+        animateWindow(panel, to: f.offsetBy(dx: 40, dy: 0), duration: 0.28)
+        NSAnimationContext.runAnimationGroup({ c in
+            c.duration = 0.22
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self = self, !self.isShown else { return }
+            self.panel.orderOut(nil)
+        })
+    }
+}
+
+// MARK: - Sidebar content
+
+private struct GalleryView: View {
+    @ObservedObject var s = AppSettings.shared
+    @ObservedObject var state: AppState
+    let actions: GalleryActions
+
+    private let small: CGFloat = 122
+    private let gap: CGFloat = 12
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Widgets").font(.system(size: 20, weight: .bold)).foregroundColor(.white)
+                Spacer()
+                Button("Done", action: actions.done)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+            }
+            Toggle(isOn: $s.freeEdit) {
+                Text("Free edit (ignore grid)").foregroundColor(.white.opacity(0.9))
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    section("Widgets", WidgetKind.classic)
+                    section("Control Center", WidgetKind.controlCenter)
+                }
+                .padding(.bottom, 8)
+            }
+
+            Text("Drag a widget onto your desktop, or click to add it. Drag a widget back here to remove it.")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.6))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func isWide(_ k: WidgetKind) -> Bool { k.defaultSlot.2 > 1 }
+
+    /// Small widgets two per row, wide widgets on their own row.
+    private func rows(_ kinds: [WidgetKind]) -> [[WidgetKind]] {
+        var out: [[WidgetKind]] = []
+        var pending: [WidgetKind] = []
+        for k in kinds {
+            if isWide(k) {
+                out.append([k])
+            } else {
+                pending.append(k)
+                if pending.count == 2 { out.append(pending); pending = [] }
+            }
+        }
+        if !pending.isEmpty { out.append(pending) }
+        return out
+    }
+
+    private func section(_ title: String, _ kinds: [WidgetKind]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title.uppercased())
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white.opacity(0.55))
+            ForEach(Array(rows(kinds).enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: gap) {
+                    ForEach(row, id: \.self) { k in item(k) }
+                }
+            }
+        }
+    }
+
+    private func item(_ k: WidgetKind) -> some View {
+        let onDesktop = s.isVisible(k)
+        let w = isWide(k) ? small * 2 + gap : small
+        let radius = small * 24 / 165
+        return VStack(spacing: 6) {
+            actions.preview(k)
+                .frame(width: w, height: small)
+                .clipShape(RoundedRectangle(cornerRadius: radius))
+                .allowsHitTesting(false)
+                .overlay(alignment: .topTrailing) {
+                    if onDesktop {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(.white)
+                            .padding(6)
+                    }
+                }
+            Text(k.title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.white.opacity(0.9))
+                .lineLimit(1)
+                .frame(width: w)
+        }
+        .opacity(onDesktop ? 0.4 : 1)
+        .contentShape(Rectangle())
+        .onTapGesture { if !onDesktop { actions.click(k) } }
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { _ in if !onDesktop || state.draggingFromGallery == k { actions.dragChanged(k) } }
+                .onEnded { _ in if state.draggingFromGallery == k { actions.dragEnded(k) } }
+        )
+        .help(onDesktop ? "Already on your desktop" : "Drag onto the desktop or click to add")
+    }
+}

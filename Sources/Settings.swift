@@ -39,6 +39,12 @@ final class AppSettings: ObservableObject {
     /// Edit without snapping to the widget grid.
     @Published var freeEdit: Bool { didSet { d.set(freeEdit, forKey: "freeEdit") } }
     @Published var showMenuBarIcon: Bool { didSet { d.set(showMenuBarIcon, forKey: "showMenuBarIcon") } }
+    /// Chosen look per widget (WidgetKind raw value → style id).
+    @Published var styles: [String: String] { didSet { d.set(styles, forKey: "widgetStyles") } }
+
+    func style(_ k: WidgetKind) -> String { styles[k.rawValue] ?? k.styles[0].id }
+    func setStyle(_ k: WidgetKind, _ id: String) { styles[k.rawValue] = id }
+
     /// Which widgets are on the desktop (WidgetKind raw values).
     @Published var visible: Set<String> { didSet { d.set(Array(visible), forKey: "visibleWidgets") } }
 
@@ -50,6 +56,7 @@ final class AppSettings: ObservableObject {
         tint = d.object(forKey: "tint") as? Double ?? 0
         cornerRadius = d.object(forKey: "cornerRadius") as? Double ?? 24
         textShadow = d.object(forKey: "textShadow") as? Bool ?? true
+        styles = d.dictionary(forKey: "widgetStyles") as? [String: String] ?? [:]
         refreshSeconds = d.object(forKey: "refreshSeconds") as? Double ?? 5
         freeEdit = d.bool(forKey: "freeEdit")
         showMenuBarIcon = d.object(forKey: "showMenuBarIcon") as? Bool ?? true
