@@ -99,6 +99,7 @@ final class DragOverlay: NSView {
         let p = convert(event.locationInWindow, from: nil)
         mode = handleRect.contains(p) ? .resize : .move
         startMouse = NSEvent.mouseLocation
+        if let w = window { WindowAnimator.shared.cancel(w) }
         startFrame = window?.frame ?? .zero
         if mode == .move { NSCursor.closedHand.push() }
     }
@@ -141,63 +142,131 @@ final class DragOverlay: NSView {
 }
 
 /// The translucent "this is where it will land" outline shown while dragging on the grid.
-final class GhostWindow: NSWindow {
-    private let box = NSView()
-
-    init() {
-        super.init(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        ignoresMouseEvents = true
-        isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-        alphaValue = 0
-        box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
-        box.layer?.borderColor = NSColor.white.withAlphaComponent(0.55).cgColor
-        box.layer?.borderWidth = 1.5
-        box.autoresizingMask = [.width, .height]
-        contentView = box
+/// Drawn as a Core Animation layer inside a transparent full-screen window (one per display),
+/// so moving it is GPU-animated and re-targets smoothly from wherever it currently is.
+final class GhostCanvas {
+    private final class CanvasWindow: NSWindow {
+        override var canBecomeKey: Bool { false }
     }
 
-    override var canBecomeKey: Bool { false }
+    private var canvases: [(screen: NSScreen, window: NSWindow, layer: CALayer)] = []
+    private var visibleIndex: Int?
 
-    func show(_ target: NSRect, below w: NSWindow) {
-        box.layer?.cornerRadius = CGFloat(AppSettings.shared.cornerRadius)
-        level = w.level
-        if alphaValue < 0.01 {
-            setFrame(target, display: true)
-            order(.below, relativeTo: w.windowNumber)
-            NSAnimationContext.runAnimationGroup { c in
-                c.duration = 0.15
-                animator().alphaValue = 1
-            }
-        } else if frame != target {
-            order(.below, relativeTo: w.windowNumber)
-            NSAnimationContext.runAnimationGroup { c in
-                c.duration = 0.16
-                c.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                animator().setFrame(target, display: true)
-            }
+    /// Call when edit mode starts (and when displays change).
+    func prepare(level: NSWindow.Level) {
+        teardown()
+        for screen in NSScreen.screens {
+            let w = CanvasWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.hasShadow = false
+            w.ignoresMouseEvents = true
+            w.isReleasedWhenClosed = false
+            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            w.level = NSWindow.Level(rawValue: level.rawValue - 1)   // just under the widgets
+            w.setFrame(screen.frame, display: false)
+            let v = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            v.wantsLayer = true
+            w.contentView = v
+
+            let l = CALayer()
+            l.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
+            l.borderColor = NSColor.white.withAlphaComponent(0.55).cgColor
+            l.borderWidth = 1.5
+            l.opacity = 0
+            l.contentsScale = screen.backingScaleFactor
+            v.layer?.addSublayer(l)
+
+            w.orderFront(nil)
+            canvases.append((screen, w, l))
         }
     }
 
+    func teardown() {
+        for c in canvases { c.window.orderOut(nil) }
+        canvases.removeAll()
+        visibleIndex = nil
+    }
+
+    func show(_ target: NSRect) {
+        let center = NSPoint(x: target.midX, y: target.midY)
+        guard let i = canvases.firstIndex(where: { $0.screen.frame.contains(center) })
+                ?? canvases.indices.first else { return }
+        if let v = visibleIndex, v != i { fade(canvases[v].layer, to: 0) }
+
+        let c = canvases[i]
+        let local = NSRect(x: target.minX - c.screen.frame.minX, y: target.minY - c.screen.frame.minY,
+                           width: target.width, height: target.height)
+        let radius = CGFloat(AppSettings.shared.cornerRadius)
+
+        if visibleIndex != i || c.layer.opacity == 0 {
+            // Appear in place: no growing, just a quick fade.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            c.layer.frame = local
+            c.layer.cornerRadius = radius
+            CATransaction.commit()
+            fade(c.layer, to: 1)
+        } else if c.layer.frame != local {
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.14)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+            c.layer.frame = local
+            c.layer.cornerRadius = radius
+            CATransaction.commit()
+        }
+        visibleIndex = i
+    }
+
     func hide() {
-        guard alphaValue > 0 else { return }
-        NSAnimationContext.runAnimationGroup({ c in
-            c.duration = 0.18
-            animator().alphaValue = 0
-        }, completionHandler: { [weak self] in self?.orderOut(nil) })
+        if let v = visibleIndex, v < canvases.count { fade(canvases[v].layer, to: 0) }
+        visibleIndex = nil
+    }
+
+    private func fade(_ l: CALayer, to value: Float) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.12)
+        l.opacity = value
+        CATransaction.commit()
     }
 }
 
-/// Smooth ease-in-out window move/resize.
-func animateWindow(_ w: NSWindow, to frame: NSRect, duration: TimeInterval = 0.32) {
-    NSAnimationContext.runAnimationGroup { c in
-        c.duration = duration
-        c.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
-        c.allowsImplicitAnimation = true
-        w.animator().setFrame(frame, display: true)
+/// Smooth ease-in-out window move/resize, stepped at display rate (NSWindow's own
+/// animator is driven too coarsely for this and looks choppy).
+final class WindowAnimator {
+    static let shared = WindowAnimator()
+    private struct Job { let window: NSWindow; let from: NSRect; let to: NSRect; let start: CFTimeInterval; let duration: CFTimeInterval }
+    private var jobs: [ObjectIdentifier: Job] = [:]
+    private var timer: Timer?
+
+    func animate(_ w: NSWindow, to target: NSRect, duration: TimeInterval) {
+        jobs[ObjectIdentifier(w)] = Job(window: w, from: w.frame, to: target,
+                                        start: CACurrentMediaTime(), duration: max(0.01, duration))
+        if timer == nil {
+            let t = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in self?.step() }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        }
     }
+
+    func cancel(_ w: NSWindow) { jobs[ObjectIdentifier(w)] = nil }
+
+    private func step() {
+        let now = CACurrentMediaTime()
+        for (id, j) in jobs {
+            let p = min(1, (now - j.start) / j.duration)
+            // Cubic ease-in-out
+            let e = p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2
+            func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * CGFloat(e) }
+            let f = NSRect(x: lerp(j.from.minX, j.to.minX), y: lerp(j.from.minY, j.to.minY),
+                           width: lerp(j.from.width, j.to.width), height: lerp(j.from.height, j.to.height))
+            j.window.setFrame(p >= 1 ? j.to : f.integral, display: true)
+            if p >= 1 { jobs[id] = nil }
+        }
+        if jobs.isEmpty { timer?.invalidate(); timer = nil }
+    }
+}
+
+func animateWindow(_ w: NSWindow, to frame: NSRect, duration: TimeInterval = 0.32) {
+    WindowAnimator.shared.animate(w, to: frame, duration: duration)
 }

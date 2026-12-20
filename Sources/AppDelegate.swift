@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var glassViews: [WidgetKind: NSView] = [:]
     private var overlays: [WidgetKind: DragOverlay] = [:]
     private var settingsWindow: NSWindow?
-    private let ghost = GhostWindow()
+    private let ghost = GhostCanvas()
 
     private let clock = ClockModel()
     private let battery = BatteryModel()
@@ -231,9 +231,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let overlay = DragOverlay(frame: container.bounds)
         overlay.autoresizingMask = [.width, .height]
         overlay.isHidden = !state.editMode
-        overlay.onChanged = { [weak self, weak w] f, _ in
-            guard let self = self, let w = w else { return }
-            if self.settings.freeEdit { self.ghost.hide() } else { self.ghost.show(Grid.snap(f), below: w) }
+        overlay.onChanged = { [weak self] f, _ in
+            guard let self = self else { return }
+            if self.settings.freeEdit { self.ghost.hide() } else { self.ghost.show(Grid.snap(f)) }
         }
         overlay.onEnded = { [weak self, weak w] f, _ in
             guard let self = self, let w = w else { return }
@@ -306,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private func applyEditMode(_ on: Bool) {
-        if !on { ghost.hide() }
+        if on { ghost.prepare(level: editLevel) } else { ghost.teardown() }
         for (k, w) in windows {
             w.level = on ? editLevel : normalLevel
             w.ignoresMouseEvents = !on
@@ -371,6 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc private func quit() { NSApp.terminate(nil) }
 
     @objc private func screensChanged() {
+        if state.editMode { ghost.prepare(level: editLevel) }
         for (k, w) in windows where !onScreen(w.frame) {
             w.setFrame(defaultFrame(k), display: true)
         }
