@@ -80,18 +80,20 @@ final class GalleryPanel {
         return NSRect(x: vf.maxX - Self.width - 12, y: vf.minY + 12, width: Self.width, height: vf.height - 24)
     }
 
+    /// Just past the right edge of the screen, where the sidebar rolls in from.
+    private func offscreen(_ target: NSRect) -> NSRect {
+        target.offsetBy(dx: target.width + 24, dy: 0)
+    }
+
     func show(level: NSWindow.Level) {
         let target = targetFrame()
         panel.level = level
         if !isShown {
-            panel.setFrame(target.offsetBy(dx: 40, dy: 0), display: true)
-            panel.alphaValue = 0
+            // Start from wherever it is if it was still rolling out; otherwise from off-screen.
+            if !panel.isVisible { panel.setFrame(offscreen(target), display: true) }
+            panel.alphaValue = 1
             panel.orderFront(nil)
-            animateWindow(panel, to: target, duration: 0.35)
-            NSAnimationContext.runAnimationGroup { c in
-                c.duration = 0.25
-                panel.animator().alphaValue = 1
-            }
+            animateWindow(panel, to: target, duration: 0.55, easing: .out)
         }
         isShown = true
     }
@@ -99,15 +101,12 @@ final class GalleryPanel {
     func hide() {
         guard isShown else { return }
         isShown = false
-        let f = panel.frame
-        animateWindow(panel, to: f.offsetBy(dx: 40, dy: 0), duration: 0.28)
-        NSAnimationContext.runAnimationGroup({ c in
-            c.duration = 0.22
-            panel.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
+        let away = offscreen(targetFrame())
+        animateWindow(panel, to: away, duration: 0.32, easing: .in)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { [weak self] in
             guard let self = self, !self.isShown else { return }
             self.panel.orderOut(nil)
-        })
+        }
     }
 }
 

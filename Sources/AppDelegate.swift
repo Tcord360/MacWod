@@ -192,7 +192,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.removeAllItems()
         menu.addItem(item("Settings…", #selector(openSettings), ","))
         menu.addItem(.separator())
-        menu.addItem(item(state.editMode ? "Done Editing" : "Edit Widgets", #selector(toggleEdit), "e"))
+        let edit = item("Edit Mode", #selector(toggleEdit), "e")
+        edit.state = state.editMode ? .on : .off
+        menu.addItem(edit)
         let free = item("Free Edit (Ignore Grid)", #selector(toggleFree), "f")
         free.state = settings.freeEdit ? .on : .off
         menu.addItem(free)
@@ -522,7 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let header = NSMenuItem(title: k.title, action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
-        menu.addItem(item("Edit Widgets", #selector(toggleEdit)))
+        menu.addItem(item("Edit Mode", #selector(toggleEdit)))
         if k.styles.count > 1 {
             let styleItem = NSMenuItem(title: "Style", action: nil, keyEquivalent: "")
             let sub = NSMenu()

@@ -12,7 +12,7 @@ macOS uses one style for every widget, and third-party widgets can't opt out of 
 
 ## Use
 A grid icon in the menu bar controls everything:
-- **Edit Widget Positions…** (⌘E): drag the widgets where you want them (they snap to a 5-pt grid), then choose **Done Editing**.
+- **Edit Mode** (⌘E): drag widgets in from the gallery sidebar, move and resize them (they snap to Apple's widget grid unless Free Edit is on), remove them with −, change their look with ….
 - Show or hide each widget, **Slightly Darker Glass**, **Weather Location** (current location or a city), **Refresh Weather**, **Open at Login**.
 
 You'll probably want to remove the matching Apple widgets from your desktop, and turn off "Dim widgets on desktop" if you turned it on.

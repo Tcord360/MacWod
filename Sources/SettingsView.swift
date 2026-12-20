@@ -64,7 +64,7 @@ struct SettingsView: View {
             Section {
                 ForEach(WidgetKind.classic, id: \.self) { k in Toggle(k.title, isOn: visible(k)) }
                 HStack {
-                    Button(state.editMode ? "Done Editing" : "Edit Widgets") { state.editMode.toggle() }
+                    Button(state.editMode ? "Exit Edit Mode" : "Edit Mode") { state.editMode.toggle() }
                         .keyboardShortcut("e")
                     Button("Reset Layout") { state.resetPositionsRequest += 1 }
                 }
@@ -72,7 +72,7 @@ struct SettingsView: View {
             } header: {
                 Text("Widgets")
             } footer: {
-                Text("In edit mode, drag a widget to move it and drag its bottom-right corner to resize it. Widgets snap to Apple's widget grid unless Free edit is on. Widgets you place freely stay where they are until you move them again with Free edit off.")
+                Text("In Edit Mode, drag a widget to move it and drag its bottom-right corner to resize it. Widgets snap to Apple's widget grid unless Free edit is on. Widgets you place freely stay where they are until you move them again with Free edit off.")
             }
 
             Section {
@@ -80,7 +80,7 @@ struct SettingsView: View {
             } header: {
                 Text("Control Center")
             } footer: {
-                Text("Easiest: press Edit Widgets and drag them out of the gallery. Groups or single pieces. Toggling Dark Mode asks once for permission to control System Events, and Now Playing asks once per player (Music, Spotify). Brightness works on the built-in display.")
+                Text("Easiest: open Edit Mode and drag them out of the gallery. Groups or single pieces. Toggling Dark Mode asks once for permission to control System Events, and Now Playing asks once per player (Music, Spotify). Brightness works on the built-in display.")
             }
 
             Section {

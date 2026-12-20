@@ -318,15 +318,27 @@ final class GhostCanvas {
 
 /// Smooth ease-in-out window move/resize, stepped at display rate (NSWindow's own
 /// animator is driven too coarsely for this and looks choppy).
+enum Easing {
+    case inOut, out, `in`
+
+    func apply(_ p: Double) -> Double {
+        switch self {
+        case .inOut: return p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2
+        case .out: return 1 - pow(1 - p, 4)          // quart ease-out: fast start, long soft landing
+        case .in: return p * p * p
+        }
+    }
+}
+
 final class WindowAnimator {
     static let shared = WindowAnimator()
-    private struct Job { let window: NSWindow; let from: NSRect; let to: NSRect; let start: CFTimeInterval; let duration: CFTimeInterval }
+    private struct Job { let window: NSWindow; let from: NSRect; let to: NSRect; let start: CFTimeInterval; let duration: CFTimeInterval; let easing: Easing }
     private var jobs: [ObjectIdentifier: Job] = [:]
     private var timer: Timer?
 
-    func animate(_ w: NSWindow, to target: NSRect, duration: TimeInterval) {
+    func animate(_ w: NSWindow, to target: NSRect, duration: TimeInterval, easing: Easing = .inOut) {
         jobs[ObjectIdentifier(w)] = Job(window: w, from: w.frame, to: target,
-                                        start: CACurrentMediaTime(), duration: max(0.01, duration))
+                                        start: CACurrentMediaTime(), duration: max(0.01, duration), easing: easing)
         if timer == nil {
             let t = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in self?.step() }
             RunLoop.main.add(t, forMode: .common)
@@ -340,8 +352,7 @@ final class WindowAnimator {
         let now = CACurrentMediaTime()
         for (id, j) in jobs {
             let p = min(1, (now - j.start) / j.duration)
-            // Cubic ease-in-out
-            let e = p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2
+            let e = j.easing.apply(p)
             func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * CGFloat(e) }
             let f = NSRect(x: lerp(j.from.minX, j.to.minX), y: lerp(j.from.minY, j.to.minY),
                            width: lerp(j.from.width, j.to.width), height: lerp(j.from.height, j.to.height))
@@ -352,6 +363,6 @@ final class WindowAnimator {
     }
 }
 
-func animateWindow(_ w: NSWindow, to frame: NSRect, duration: TimeInterval = 0.32) {
-    WindowAnimator.shared.animate(w, to: frame, duration: duration)
+func animateWindow(_ w: NSWindow, to frame: NSRect, duration: TimeInterval = 0.32, easing: Easing = .inOut) {
+    WindowAnimator.shared.animate(w, to: frame, duration: duration, easing: easing)
 }
