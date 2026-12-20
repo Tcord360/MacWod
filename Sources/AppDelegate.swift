@@ -136,13 +136,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(free)
         menu.addItem(item("Refresh Weather", #selector(refreshWeather), "r"))
         menu.addItem(.separator())
-        if case .available(let b) = Updater.shared.status {
-            menu.addItem(item("Install Update (build \(b))…", #selector(installUpdate)))
-        } else {
-            menu.addItem(item("Check for Updates…", #selector(checkUpdates)))
+        let up = Updater.shared
+        switch up.status {
+        case .available(let b):
+            menu.addItem(item("Update to Build \(b)", #selector(installUpdate)))
+        case .checking:
+            menu.addItem(disabled("Checking for Updates…"))
+        case .downloading:
+            menu.addItem(disabled("Downloading Update…"))
+        case .installing:
+            menu.addItem(disabled("Installing Update…"))
+        default:
+            menu.addItem(item("Check for Updates", #selector(checkUpdates), "u"))
         }
+        menu.addItem(disabled("MacWod \(up.currentVersion)"))
         menu.addItem(item("Hide Menu Bar Icon", #selector(hideIcon)))
         menu.addItem(item("Quit MacWod", #selector(quit), "q"))
+    }
+
+    private func disabled(_ title: String) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        i.isEnabled = false
+        return i
     }
 
     private func item(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
@@ -313,9 +328,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func installUpdate() { Updater.shared.install() }
 
+    /// Checks right from the menu bar and reports the result in a small alert.
     @objc private func checkUpdates() {
-        openSettings()
-        Updater.shared.check()
+        let up = Updater.shared
+        up.check {
+            NSApp.activate(ignoringOtherApps: true)
+            let a = NSAlert()
+            switch up.status {
+            case .available(let b):
+                a.messageText = "A new version of MacWod is available"
+                a.informativeText = "Build \(b) is ready (you have build \(up.currentBuild)). MacWod will restart after updating."
+                a.addButton(withTitle: "Update Now")
+                a.addButton(withTitle: "Later")
+                if a.runModal() == .alertFirstButtonReturn { up.install() }
+                return
+            case .upToDate:
+                a.messageText = "MacWod is up to date"
+                a.informativeText = "You have the latest version, \(up.currentVersion)."
+            case .failed(let msg):
+                a.alertStyle = .warning
+                a.messageText = "Couldn't check for updates"
+                a.informativeText = msg
+            default:
+                return
+            }
+            a.runModal()
+        }
     }
 
     @objc private func toggleEdit() { state.editMode.toggle() }
