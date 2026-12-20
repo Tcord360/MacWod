@@ -28,6 +28,10 @@ final class AppSettings: ObservableObject {
     @Published var cornerRadius: Double { didSet { d.set(cornerRadius, forKey: "cornerRadius") } }
     @Published var textShadow: Bool { didSet { d.set(textShadow, forKey: "textShadow") } }
 
+    /// How often the weather widget fetches new data, in minutes.
+    @Published var weatherRefreshMinutes: Double { didSet { d.set(weatherRefreshMinutes, forKey: "weatherRefreshMinutes") } }
+    static let refreshSteps: [Double] = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180]
+
     /// Edit without snapping to the widget grid.
     @Published var freeEdit: Bool { didSet { d.set(freeEdit, forKey: "freeEdit") } }
     @Published var showMenuBarIcon: Bool { didSet { d.set(showMenuBarIcon, forKey: "showMenuBarIcon") } }
@@ -41,6 +45,7 @@ final class AppSettings: ObservableObject {
         tint = d.object(forKey: "tint") as? Double ?? 0
         cornerRadius = d.object(forKey: "cornerRadius") as? Double ?? 24
         textShadow = d.object(forKey: "textShadow") as? Bool ?? true
+        weatherRefreshMinutes = d.object(forKey: "weatherRefreshMinutes") as? Double ?? 15
         freeEdit = d.bool(forKey: "freeEdit")
         showMenuBarIcon = d.object(forKey: "showMenuBarIcon") as? Bool ?? true
         showCalendar = d.object(forKey: "show.calendar") as? Bool ?? true

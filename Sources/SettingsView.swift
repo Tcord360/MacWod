@@ -71,6 +71,29 @@ struct SettingsView: View {
                 Text("In edit mode, drag a widget to move it and drag its bottom-right corner to resize it. Widgets snap to Apple's widget grid unless Free edit is on. Widgets you place freely stay where they are until you move them again with Free edit off.")
             }
 
+            Section {
+                RefreshSlider(title: "Weather", minutes: $s.weatherRefreshMinutes)
+                HStack {
+                    Group {
+                        if let d = weather.lastUpdated {
+                            Text("Weather last updated \(d.formatted(date: .omitted, time: .shortened))")
+                        } else {
+                            Text("Weather not loaded yet")
+                        }
+                    }
+                    .foregroundColor(.secondary)
+                    if weather.lastError {
+                        Text("· offline, retrying").foregroundColor(.orange)
+                    }
+                    Spacer()
+                    Button("Refresh Now") { weather.refresh() }
+                }
+            } header: {
+                Text("Refresh")
+            } footer: {
+                Text("Weather also refreshes when your Mac wakes up. The calendar updates by itself the moment the date changes, and battery updates live, so they don't need a timer.")
+            }
+
             Section("Weather") {
                 Picker("Location", selection: Binding(
                     get: { weather.usingCurrentLocation },
@@ -90,11 +113,7 @@ struct SettingsView: View {
                 if cityError {
                     Text("Couldn't find that city.").foregroundColor(.red).font(.caption)
                 }
-                HStack {
-                    Text("Showing: \(weather.place)").foregroundColor(.secondary)
-                    Spacer()
-                    Button("Refresh Now") { weather.refresh() }
-                }
+                Text("Showing: \(weather.place)").foregroundColor(.secondary)
             }
 
             Section {
@@ -178,6 +197,45 @@ struct SettingsView: View {
             a.runModal()
         }
         openAtLogin = SMAppService.mainApp.status == .enabled
+    }
+}
+
+/// A slider that snaps to sensible refresh intervals (1 min … 3 h).
+struct RefreshSlider: View {
+    let title: String
+    @Binding var minutes: Double
+
+    private var steps: [Double] { AppSettings.refreshSteps }
+    private var index: Binding<Double> {
+        Binding(
+            get: {
+                Double(steps.enumerated().min(by: { abs($0.element - minutes) < abs($1.element - minutes) })?.offset ?? 4)
+            },
+            set: { minutes = steps[min(steps.count - 1, max(0, Int($0.rounded())))] })
+    }
+
+    private var label: String {
+        let m = Int(minutes)
+        if m < 60 { return m == 1 ? "Every minute" : "Every \(m) min" }
+        if m % 60 == 0 { return m == 60 ? "Every hour" : "Every \(m / 60) hours" }
+        return "Every \(m / 60) h \(m % 60) min"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(label).foregroundColor(.secondary).monospacedDigit()
+            }
+            Slider(value: index, in: 0...Double(steps.count - 1), step: 1) {
+                EmptyView()
+            } minimumValueLabel: {
+                Text("1 min").font(.caption)
+            } maximumValueLabel: {
+                Text("3 h").font(.caption)
+            }
+        }
     }
 }
 

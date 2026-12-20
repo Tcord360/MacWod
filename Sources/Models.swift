@@ -165,6 +165,10 @@ final class WeatherModel: NSObject, ObservableObject, CLLocationManagerDelegate 
     @Published var low: Int? = nil
     @Published var hours: [HourForecast] = []
     @Published var usingCurrentLocation = true
+    @Published var lastUpdated: Date? = nil
+    @Published var lastError = false
+    private var settingsSub: AnyCancellable?
+    private var retry: DispatchWorkItem?
 
     private let lm = CLLocationManager()
     private var coord: CLLocationCoordinate2D?
@@ -187,11 +191,26 @@ final class WeatherModel: NSObject, ObservableObject, CLLocationManagerDelegate 
         } else {
             useCurrentLocation()
         }
-        let t = Timer(timeInterval: 15 * 60, repeats: true) { [weak self] _ in self?.periodic() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        scheduleTimer(minutes: AppSettings.shared.weatherRefreshMinutes)
+        // Re-schedule whenever the interval slider changes.
+        settingsSub = AppSettings.shared.$weatherRefreshMinutes
+            .dropFirst()
+            .removeDuplicates()
+            .debounce(for: .milliseconds(400), scheduler: DispatchQueue.main)
+            .sink { [weak self] m in self?.scheduleTimer(minutes: m) }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
                                                           name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    private func scheduleTimer(minutes: Double) {
+        timer?.invalidate()
+        let interval = max(60, minutes * 60)
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.periodic() }
+        t.tolerance = min(30, interval * 0.1)
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        // If the data is already older than the new interval, refresh right away.
+        if let last = lastUpdated, Date().timeIntervalSince(last) > interval { periodic() }
     }
 
     @objc private func wake() {
@@ -293,10 +312,27 @@ final class WeatherModel: NSObject, ObservableObject, CLLocationManagerDelegate 
         }
         comps.queryItems = items
         URLSession.shared.dataTask(with: comps.url!) { [weak self] data, _, _ in
-            guard let self = self, let data = data,
-                  let r = try? JSONDecoder().decode(OMResponse.self, from: data) else { return }
-            DispatchQueue.main.async { self.apply(r) }
+            guard let self = self else { return }
+            guard let data = data, let r = try? JSONDecoder().decode(OMResponse.self, from: data) else {
+                DispatchQueue.main.async { self.failed() }
+                return
+            }
+            DispatchQueue.main.async {
+                self.retry?.cancel()
+                self.lastError = false
+                self.lastUpdated = Date()
+                self.apply(r)
+            }
         }.resume()
+    }
+
+    /// Offline or the request failed: try again in a minute instead of waiting a full interval.
+    private func failed() {
+        lastError = true
+        retry?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.refresh() }
+        retry = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: w)
     }
 
     private func apply(_ r: OMResponse) {
