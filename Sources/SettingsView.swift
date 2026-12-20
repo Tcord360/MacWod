@@ -56,9 +56,7 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle("Calendar", isOn: $s.showCalendar)
-                Toggle("Battery", isOn: $s.showBattery)
-                Toggle("Weather", isOn: $s.showWeather)
+                ForEach(WidgetKind.classic, id: \.self) { k in Toggle(k.title, isOn: visible(k)) }
                 HStack {
                     Button(state.editMode ? "Done Editing" : "Edit Widgets") { state.editMode.toggle() }
                         .keyboardShortcut("e")
@@ -72,7 +70,17 @@ struct SettingsView: View {
             }
 
             Section {
-                RefreshSlider(title: "Weather", minutes: $s.weatherRefreshMinutes)
+                ForEach(WidgetKind.controlCenter, id: \.self) { k in Toggle(k.title, isOn: visible(k)) }
+            } header: {
+                Text("Control Center")
+            } footer: {
+                Text("Clickable Control Center modules in the same glass. Toggling Dark Mode asks once for permission to control System Events, and Now Playing asks once per player (Music, Spotify). Brightness works on the built-in display.")
+            }
+
+            Section {
+                RefreshSlider(title: "Weather", seconds: Binding(
+                    get: { s.weatherRefreshMinutes * 60 },
+                    set: { s.weatherRefreshMinutes = $0 / 60 }), steps: AppSettings.weatherSteps)
                 HStack {
                     Group {
                         if let d = weather.lastUpdated {
@@ -88,10 +96,13 @@ struct SettingsView: View {
                     Spacer()
                     Button("Refresh Now") { weather.refresh() }
                 }
+                RefreshSlider(title: "Now Playing", seconds: $s.mediaRefreshSeconds, steps: AppSettings.liveSteps)
+                RefreshSlider(title: "Wi-Fi, Bluetooth & AirDrop", seconds: $s.connectivityRefreshSeconds, steps: AppSettings.liveSteps)
+                RefreshSlider(title: "Display & Sound", seconds: $s.levelsRefreshSeconds, steps: AppSettings.liveSteps)
             } header: {
                 Text("Refresh")
             } footer: {
-                Text("Weather also refreshes when your Mac wakes up. The calendar updates by itself the moment the date changes, and battery updates live, so they don't need a timer.")
+                Text("How often each widget checks for changes made elsewhere (your own clicks update instantly). Widgets that are hidden don't refresh at all. The calendar and Dark Mode update by themselves, and battery has its own timer.")
             }
 
             Section("Weather") {
@@ -152,7 +163,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 700)
+        .frame(width: 480, height: 760)
         .onAppear {
             city = weather.usingCurrentLocation ? "" : weather.place
             if #available(macOS 13, *) { openAtLogin = SMAppService.mainApp.status == .enabled }
@@ -169,6 +180,10 @@ struct SettingsView: View {
         case .installing: HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Installing…") }.foregroundColor(.secondary)
         case .failed(let msg): Text(msg).foregroundColor(.red).font(.caption).multilineTextAlignment(.trailing)
         }
+    }
+
+    private func visible(_ k: WidgetKind) -> Binding<Bool> {
+        Binding(get: { s.isVisible(k) }, set: { s.setVisible(k, $0) })
     }
 
     private var tintLabel: String {
@@ -200,25 +215,31 @@ struct SettingsView: View {
     }
 }
 
-/// A slider that snaps to sensible refresh intervals (1 min … 3 h).
+/// A slider that snaps to sensible refresh intervals.
 struct RefreshSlider: View {
     let title: String
-    @Binding var minutes: Double
+    @Binding var seconds: Double
+    let steps: [Double]
 
-    private var steps: [Double] { AppSettings.refreshSteps }
     private var index: Binding<Double> {
         Binding(
             get: {
-                Double(steps.enumerated().min(by: { abs($0.element - minutes) < abs($1.element - minutes) })?.offset ?? 4)
+                Double(steps.enumerated().min(by: { abs($0.element - seconds) < abs($1.element - seconds) })?.offset ?? 0)
             },
-            set: { minutes = steps[min(steps.count - 1, max(0, Int($0.rounded())))] })
+            set: { seconds = steps[min(steps.count - 1, max(0, Int($0.rounded())))] })
     }
 
-    private var label: String {
-        let m = Int(minutes)
+    static func format(_ secs: Double) -> String {
+        if secs < 1 { return "Twice a second" }
+        if secs < 60 { return secs == 1 ? "Every second" : "Every \(Int(secs)) sec" }
+        let m = Int(secs / 60)
         if m < 60 { return m == 1 ? "Every minute" : "Every \(m) min" }
         if m % 60 == 0 { return m == 60 ? "Every hour" : "Every \(m / 60) hours" }
         return "Every \(m / 60) h \(m % 60) min"
+    }
+
+    private static func short(_ secs: Double) -> String {
+        secs < 60 ? "\(secs < 1 ? "½" : String(Int(secs))) s" : (secs < 3600 ? "\(Int(secs / 60)) min" : "\(Int(secs / 3600)) h")
     }
 
     var body: some View {
@@ -226,14 +247,14 @@ struct RefreshSlider: View {
             HStack {
                 Text(title)
                 Spacer()
-                Text(label).foregroundColor(.secondary).monospacedDigit()
+                Text(Self.format(seconds)).foregroundColor(.secondary).monospacedDigit()
             }
             Slider(value: index, in: 0...Double(steps.count - 1), step: 1) {
                 EmptyView()
             } minimumValueLabel: {
-                Text("1 min").font(.caption)
+                Text(Self.short(steps.first ?? 1)).font(.caption)
             } maximumValueLabel: {
-                Text("3 h").font(.caption)
+                Text(Self.short(steps.last ?? 60)).font(.caption)
             }
         }
     }

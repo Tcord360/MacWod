@@ -21,7 +21,19 @@ final class WidgetGlassView: NSGlassEffectView {
 }
 #endif
 
+private var fixedRadiusKey: UInt8 = 0
+
 enum Glass {
+    /// Pin a glass view to its own corner radius (pills, circles) instead of the widget setting.
+    static func setFixedRadius(_ view: NSView, _ r: CGFloat?) {
+        objc_setAssociatedObject(view, &fixedRadiusKey, r.map { NSNumber(value: Double($0)) }, .OBJC_ASSOCIATION_RETAIN)
+    }
+
+    private static func radius(for view: NSView) -> CGFloat {
+        if let n = objc_getAssociatedObject(view, &fixedRadiusKey) as? NSNumber { return CGFloat(n.doubleValue) }
+        return CGFloat(AppSettings.shared.cornerRadius)
+    }
+
     static var isLiquidGlassAvailable: Bool {
         if #available(macOS 26.0, *) { return true }
         return false
@@ -57,7 +69,7 @@ enum Glass {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), let g = view as? NSGlassEffectView {
             WidgetGlassView.keepActive = s.keepGlassActive
-            g.cornerRadius = CGFloat(s.cornerRadius)
+            g.cornerRadius = radius(for: g)
             g.style = s.glassVariant == 0 ? .regular : .clear
             setPrivateInt(g, "_variant", s.glassVariant)
             if s.keepGlassActive { setPrivateInt(g, "_subduedState", 0) }
@@ -72,7 +84,7 @@ enum Glass {
         }
         #endif
         if let v = view as? NSVisualEffectView {
-            v.layer?.cornerRadius = CGFloat(s.cornerRadius)
+            v.layer?.cornerRadius = radius(for: v)
             v.alphaValue = CGFloat(min(1, 0.8 + max(0, s.tint)))
         }
     }

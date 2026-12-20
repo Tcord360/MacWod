@@ -30,14 +30,20 @@ final class AppSettings: ObservableObject {
 
     /// How often the weather widget fetches new data, in minutes.
     @Published var weatherRefreshMinutes: Double { didSet { d.set(weatherRefreshMinutes, forKey: "weatherRefreshMinutes") } }
-    static let refreshSteps: [Double] = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180]
+    /// Slider stops, in seconds.
+    static let weatherSteps: [Double] = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180].map { $0 * 60 }
+    static let liveSteps: [Double] = [0.5, 1, 2, 3, 5, 10, 15, 30, 60, 120, 300]
 
     /// Edit without snapping to the widget grid.
     @Published var freeEdit: Bool { didSet { d.set(freeEdit, forKey: "freeEdit") } }
     @Published var showMenuBarIcon: Bool { didSet { d.set(showMenuBarIcon, forKey: "showMenuBarIcon") } }
-    @Published var showCalendar: Bool { didSet { d.set(showCalendar, forKey: "show.calendar") } }
-    @Published var showBattery: Bool { didSet { d.set(showBattery, forKey: "show.battery") } }
-    @Published var showWeather: Bool { didSet { d.set(showWeather, forKey: "show.weather") } }
+    /// Which widgets are on the desktop (WidgetKind raw values).
+    @Published var visible: Set<String> { didSet { d.set(Array(visible), forKey: "visibleWidgets") } }
+
+    // Refresh intervals, in seconds (weather in minutes).
+    @Published var connectivityRefreshSeconds: Double { didSet { d.set(connectivityRefreshSeconds, forKey: "connectivityRefreshSeconds") } }
+    @Published var mediaRefreshSeconds: Double { didSet { d.set(mediaRefreshSeconds, forKey: "mediaRefreshSeconds") } }
+    @Published var levelsRefreshSeconds: Double { didSet { d.set(levelsRefreshSeconds, forKey: "levelsRefreshSeconds") } }
 
     private init() {
         glassVariant = d.object(forKey: "glassVariant") as? Int ?? 4
@@ -48,17 +54,21 @@ final class AppSettings: ObservableObject {
         weatherRefreshMinutes = d.object(forKey: "weatherRefreshMinutes") as? Double ?? 15
         freeEdit = d.bool(forKey: "freeEdit")
         showMenuBarIcon = d.object(forKey: "showMenuBarIcon") as? Bool ?? true
-        showCalendar = d.object(forKey: "show.calendar") as? Bool ?? true
-        showBattery = d.object(forKey: "show.battery") as? Bool ?? true
-        showWeather = d.object(forKey: "show.weather") as? Bool ?? true
+        if let saved = d.array(forKey: "visibleWidgets") as? [String] {
+            visible = Set(saved)
+        } else {
+            // Migrate from the older per-widget switches; new widgets start hidden.
+            visible = Set(["calendar", "battery", "weather"].filter { d.object(forKey: "show.\($0)") as? Bool ?? true })
+        }
+        connectivityRefreshSeconds = d.object(forKey: "connectivityRefreshSeconds") as? Double ?? 5
+        mediaRefreshSeconds = d.object(forKey: "mediaRefreshSeconds") as? Double ?? 2
+        levelsRefreshSeconds = d.object(forKey: "levelsRefreshSeconds") as? Double ?? 3
     }
 
-    func isVisible(_ k: WidgetKind) -> Bool {
-        switch k {
-        case .calendar: return showCalendar
-        case .battery: return showBattery
-        case .weather: return showWeather
-        }
+    func isVisible(_ k: WidgetKind) -> Bool { visible.contains(k.rawValue) }
+
+    func setVisible(_ k: WidgetKind, _ on: Bool) {
+        if on { visible.insert(k.rawValue) } else { visible.remove(k.rawValue) }
     }
 
     func resetGlass() {

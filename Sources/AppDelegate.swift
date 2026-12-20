@@ -3,17 +3,41 @@ import SwiftUI
 import Combine
 
 enum WidgetKind: String, CaseIterable {
-    case calendar, battery, weather
+    case calendar, battery, weather, connectivity, nowPlaying, sliders, toggles
 
     static let small: CGFloat = 165
     static let gap: CGFloat = 15
 
     var size: NSSize {
         switch self {
-        case .calendar, .battery: return NSSize(width: Self.small, height: Self.small)
-        case .weather: return NSSize(width: Self.small * 2 + Self.gap, height: Self.small)
+        case .weather, .sliders: return NSSize(width: Self.small * 2 + Self.gap, height: Self.small)
+        default: return NSSize(width: Self.small, height: Self.small)
         }
     }
+
+    var title: String {
+        switch self {
+        case .calendar: return "Calendar"
+        case .battery: return "Battery"
+        case .weather: return "Weather"
+        case .connectivity: return "Wi-Fi, Bluetooth & AirDrop"
+        case .nowPlaying: return "Now Playing"
+        case .sliders: return "Display & Sound"
+        case .toggles: return "Quick Toggles"
+        }
+    }
+
+    /// Classic widgets sit on one big glass panel; Control Center widgets are made of
+    /// separate glass pieces and take clicks.
+    var isControlCenter: Bool {
+        switch self {
+        case .connectivity, .nowPlaying, .sliders, .toggles: return true
+        default: return false
+        }
+    }
+
+    static let classic: [WidgetKind] = [.calendar, .battery, .weather]
+    static let controlCenter: [WidgetKind] = [.connectivity, .nowPlaying, .sliders, .toggles]
 
     /// Default grid slot: (col, row, cols, rows)
     var defaultSlot: (Int, Int, Int, Int) {
@@ -21,6 +45,10 @@ enum WidgetKind: String, CaseIterable {
         case .calendar: return (0, 0, 1, 1)
         case .battery: return (1, 0, 1, 1)
         case .weather: return (0, 1, 2, 1)
+        case .connectivity: return (0, 2, 1, 1)
+        case .nowPlaying: return (1, 2, 1, 1)
+        case .toggles: return (2, 0, 1, 1)
+        case .sliders: return (2, 1, 2, 1)
         }
     }
 }
@@ -45,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         clock.start()
         battery.start()
         weather.start()
+        SystemControls.shared.start()
         updateStatusItem()
         for k in WidgetKind.allCases where settings.isVisible(k) { buildWindow(k) }
         observeSettings()
@@ -90,18 +119,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         settings.$showMenuBarIcon.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateStatusItem() }.store(in: &bag)
 
-        for k in WidgetKind.allCases {
-            let pub: Published<Bool>.Publisher
-            switch k {
-            case .calendar: pub = settings.$showCalendar
-            case .battery: pub = settings.$showBattery
-            case .weather: pub = settings.$showWeather
+        settings.$visible.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] vis in
+            guard let self = self else { return }
+            for k in WidgetKind.allCases {
+                let show = vis.contains(k.rawValue)
+                if show, self.windows[k] == nil { self.buildWindow(k) }
+                if !show, self.windows[k] != nil { self.removeWindow(k) }
             }
-            pub.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] show in
-                guard let self = self else { return }
-                if show { if self.windows[k] == nil { self.buildWindow(k) } } else { self.removeWindow(k) }
-            }.store(in: &bag)
-        }
+        }.store(in: &bag)
 
         state.$editMode.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] on in self?.applyEditMode(on) }.store(in: &bag)
@@ -196,7 +221,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private var editLevel: NSWindow.Level {
-        NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 3)
+    }
+
+    /// Control Center widgets sit just above the desktop icons so they can be clicked;
+    /// classic widgets sit below the icons like Apple's.
+    private func level(for k: WidgetKind, editing: Bool) -> NSWindow.Level {
+        if editing { return editLevel }
+        return k.isControlCenter ? NSWindow.Level(rawValue: editLevel.rawValue - 2) : normalLevel
     }
 
     private func buildWindow(_ k: WidgetKind) {
@@ -205,9 +237,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         w.isOpaque = false
         w.backgroundColor = .clear
         w.hasShadow = false
-        w.level = state.editMode ? editLevel : normalLevel
+        w.level = level(for: k, editing: state.editMode)
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
-        w.ignoresMouseEvents = !state.editMode
+        w.ignoresMouseEvents = !(state.editMode || k.isControlCenter)
         w.isReleasedWhenClosed = false
         w.appearance = NSAppearance(named: .darkAqua)
 
@@ -216,17 +248,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         case .calendar:
             content = NSHostingView(rootView: ScaledWidget { _ in CalendarWidgetView(clock: self.clock) })
         case .battery:
-            content = NSHostingView(rootView: ScaledWidget { _ in BatteryWidgetView(battery: self.battery) })
+            content = NSHostingView(rootView: ScaledWidget { size in BatterySwitcher(battery: self.battery, size: size) })
         case .weather:
             content = NSHostingView(rootView: ScaledWidget { size in
                 WeatherWidgetView(weather: self.weather, designWidth: size.width) })
+        case .connectivity:
+            content = ClickHostingView(rootView: RealScaled { size, s in ConnectivityWidgetView(size: size, s: s) })
+        case .nowPlaying:
+            content = ClickHostingView(rootView: RealScaled { size, s in NowPlayingWidgetView(size: size, s: s) })
+        case .sliders:
+            content = ClickHostingView(rootView: RealScaled { size, s in SlidersWidgetView(size: size, s: s) })
+        case .toggles:
+            content = ClickHostingView(rootView: RealScaled { size, s in TogglesWidgetView(size: size, s: s) })
         }
 
         let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
-        let glass = Glass.make(content: content)
-        glass.frame = container.bounds
-        glass.autoresizingMask = [.width, .height]
-        container.addSubview(glass)
+        if k.isControlCenter {
+            // The pieces draw their own glass.
+            content.frame = container.bounds
+            content.autoresizingMask = [.width, .height]
+            container.addSubview(content)
+        } else {
+            let glass = Glass.make(content: content)
+            glass.frame = container.bounds
+            glass.autoresizingMask = [.width, .height]
+            container.addSubview(glass)
+            glassViews[k] = glass
+        }
 
         let overlay = DragOverlay(frame: container.bounds)
         overlay.autoresizingMask = [.width, .height]
@@ -251,7 +299,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         w.contentView = container
         w.orderFront(nil)
         windows[k] = w
-        glassViews[k] = glass
         overlays[k] = overlay
 
         // Re-assert once the view is on screen (AppKit can set the subdued state while attaching).
@@ -279,7 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func defaultFrame(_ k: WidgetKind) -> NSRect {
         let (c, r, cs, rs) = k.defaultSlot
-        return Grid.frame(col: c, row: r, cols: cs, rows: rs)
+        return Grid.snap(Grid.frame(col: c, row: r, cols: cs, rows: rs))
     }
 
     private func onScreen(_ r: NSRect) -> Bool {
@@ -308,8 +355,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func applyEditMode(_ on: Bool) {
         if on { ghost.prepare(level: editLevel) } else { ghost.teardown() }
         for (k, w) in windows {
-            w.level = on ? editLevel : normalLevel
-            w.ignoresMouseEvents = !on
+            w.level = level(for: k, editing: on)
+            w.ignoresMouseEvents = !(on || k.isControlCenter)
             overlays[k]?.isHidden = !on
             if let cv = w.contentView { w.invalidateCursorRects(for: cv) }
         }

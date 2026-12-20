@@ -24,6 +24,10 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>MacWod shows whether Bluetooth is on and the battery level of your Bluetooth devices.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>MacWod uses this to switch Dark Mode and to show and control what's playing in Music or Spotify.</string>
     <key>NSLocationUsageDescription</key>
     <string>MacWod uses your location to show the local weather.</string>
     <key>NSLocationWhenInUseUsageDescription</key>

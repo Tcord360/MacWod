@@ -35,25 +35,44 @@ final class ClockModel: ObservableObject {
 
 // MARK: - Battery
 
+struct BatteryDevice: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let symbol: String
+    let percent: Int
+    let charging: Bool
+}
+
 final class BatteryModel: ObservableObject {
-    @Published var level: Double = 0        // 0...1
+    @Published var level: Double = 0        // 0...1, this Mac
     @Published var percent: Int? = nil      // nil = no internal battery
     @Published var charging = false
     @Published var pluggedIn = false
+    /// This Mac first (if it has a battery), then connected Bluetooth devices.
+    @Published var devices: [BatteryDevice] = []
+    private var bluetooth: [BatteryDevice] = []
     private var timer: Timer?
+    private var btTimer: Timer?
+    private let btQueue = DispatchQueue(label: "macwod.bt-battery", qos: .utility)
 
     func start() {
         read()
         let t = Timer(timeInterval: 20, repeats: true) { [weak self] _ in self?.read() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        readBluetooth()
+        let bt = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.readBluetooth() }
+        bt.tolerance = 10
+        RunLoop.main.add(bt, forMode: .common)
+        btTimer = bt
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(readNow),
                                                           name: NSWorkspace.didWakeNotification, object: nil)
     }
 
-    @objc func readNow() { read() }
+    @objc func readNow() { read(); readBluetooth() }
 
     func read() {
+        defer { publishDevices() }
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else {
             percent = nil
@@ -74,6 +93,81 @@ final class BatteryModel: ObservableObject {
             break
         }
         if !found { percent = nil }
+    }
+
+    private func publishDevices() {
+        var all: [BatteryDevice] = []
+        if let p = percent {
+            all.append(BatteryDevice(id: "mac", name: Host.current().localizedName ?? "Mac",
+                                     symbol: "laptopcomputer", percent: p, charging: charging || pluggedIn))
+        }
+        all += bluetooth
+        if all != devices { devices = all }
+    }
+
+    /// Connected Bluetooth devices that report a battery (Magic Mouse/Keyboard/Trackpad, AirPods, …).
+    private func readBluetooth() {
+        btQueue.async { [weak self] in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+            p.arguments = ["SPBluetoothDataType", "-json", "-detailLevel", "basic"]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { return }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let found = Self.parseBluetooth(data)
+            DispatchQueue.main.async {
+                self?.bluetooth = found
+                self?.publishDevices()
+            }
+        }
+    }
+
+    private static func pct(_ v: Any?) -> Int? {
+        guard let s = v as? String else { return nil }
+        return Int(s.trimmingCharacters(in: CharacterSet(charactersIn: "% ")))
+    }
+
+    static func parseBluetooth(_ data: Data) -> [BatteryDevice] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sections = root["SPBluetoothDataType"] as? [[String: Any]] else { return [] }
+        var out: [BatteryDevice] = []
+        for sec in sections {
+            for entry in sec["device_connected"] as? [[String: Any]] ?? [] {
+                for (name, value) in entry {
+                    guard let d = value as? [String: Any] else { continue }
+                    let left = pct(d["device_batteryLevelLeft"])
+                    let right = pct(d["device_batteryLevelRight"])
+                    let main = pct(d["device_batteryLevelMain"]) ?? pct(d["device_batteryLevel"])
+                    let lr = [left, right].compactMap { $0 }
+                    guard let level = lr.isEmpty ? main : lr.min() else { continue }
+                    let type = (d["device_minorType"] as? String ?? "").lowercased()
+                    out.append(BatteryDevice(id: (d["device_address"] as? String) ?? name, name: name,
+                                             symbol: symbol(name: name, type: type), percent: level, charging: false))
+                }
+            }
+        }
+        return out.sorted { $0.name < $1.name }
+    }
+
+    private static func symbol(name: String, type: String) -> String {
+        let n = name.lowercased()
+        func pick(_ names: String...) -> String {
+            names.first(where: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil }) ?? "dot.radiowaves.left.and.right"
+        }
+        if n.contains("airpods max") { return pick("airpodsmax", "headphones") }
+        if n.contains("airpods pro") { return pick("airpodspro", "airpods", "headphones") }
+        if n.contains("airpods") { return pick("airpods", "headphones") }
+        if n.contains("beats") || type.contains("headphone") || type.contains("headset") { return pick("headphones") }
+        if n.contains("trackpad") || type.contains("trackpad") { return pick("rectangle.and.hand.point.up.left.fill", "hand.point.up.left") }
+        if n.contains("keyboard") || type.contains("keyboard") { return pick("keyboard") }
+        if n.contains("mouse") || type.contains("mouse") { return pick("magicmouse", "computermouse") }
+        if n.contains("pencil") { return pick("applepencil") }
+        if type.contains("speaker") { return pick("hifispeaker") }
+        if type.contains("gamepad") || type.contains("controller") { return pick("gamecontroller") }
+        return pick("dot.radiowaves.left.and.right")
     }
 }
 
