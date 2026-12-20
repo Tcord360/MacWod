@@ -58,7 +58,8 @@ final class AppSettings: ObservableObject {
             visible = Set(saved)
         } else {
             // Migrate from the older per-widget switches; new widgets start hidden.
-            visible = Set(["calendar", "battery", "weather"].filter { d.object(forKey: "show.\($0)") as? Bool ?? true })
+            let defaults = UserDefaults.standard
+            visible = Set(["calendar", "battery", "weather"].filter { defaults.object(forKey: "show.\($0)") as? Bool ?? true })
         }
         connectivityRefreshSeconds = d.object(forKey: "connectivityRefreshSeconds") as? Double ?? 5
         mediaRefreshSeconds = d.object(forKey: "mediaRefreshSeconds") as? Double ?? 2
