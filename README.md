@@ -21,3 +21,10 @@ Weather data: [Open-Meteo](https://open-meteo.com) (free, no key). Battery: IOKi
 
 ## Build
 GitHub Actions builds on every push to `main` (`.github/workflows/build.yml`). To build locally on a Mac with Xcode 26: `./build.sh`, which writes `build/MacWod.zip`.
+
+## MacMod's plug-in
+
+MacWod is also one of the tools in [MacMod's](https://github.com/Tcord360/MacMods), as **Desktop Widgets**.
+Every push to `main` builds the plug-in (`macmod/build_module.sh`) and publishes it to the `macmod`
+release; MacMod's update button installs it from there, without updating MacMod's itself.
+The plug-in and the app share their settings and widget layout.

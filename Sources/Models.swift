@@ -267,7 +267,7 @@ final class WeatherModel: NSObject, ObservableObject, CLLocationManagerDelegate 
     private let lm = CLLocationManager()
     private var coord: CLLocationCoordinate2D?
     private var timer: Timer?
-    private let defaults = UserDefaults.standard
+    private let defaults = AppDefaults.store
 
     // Fallback if location access is refused and no city was set.
     private let fallback = (name: "Harmelen", lat: 52.0897, lon: 4.9625)
