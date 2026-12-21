@@ -36,6 +36,8 @@ jobs:
       # MacMod's plug-in: the same app as a module of MacMod's (github.com/Tcord360/MacMods).
       # MacMod's update button reads module.json from the "macmod" release.
       - name: Build MacMod's plug-in
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
         run: |
           chmod +x macmod/build_module.sh
           ./macmod/build_module.sh
