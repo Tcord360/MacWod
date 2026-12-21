@@ -11,7 +11,7 @@ struct WidgetInstance: Codable, Hashable, Identifiable {
 /// All user preferences, persisted in UserDefaults.
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
-    private let d = UserDefaults.standard
+    private let d = AppDefaults.store
 
     /// Private NSGlassEffectView variants (macOS 26). 4 = "widgets", what Apple's desktop widgets use.
     static let glassVariants: [(id: Int, name: String)] = [
@@ -77,7 +77,7 @@ final class AppSettings: ObservableObject {
             instances = saved
         } else {
             // Migrate from one-of-each: keep the kind name as the id so frames and looks carry over.
-            let defaults = UserDefaults.standard
+            let defaults = AppDefaults.store
             let names: [String] = (defaults.array(forKey: "visibleWidgets") as? [String])
                 ?? ["calendar", "battery", "weather"].filter { defaults.object(forKey: "show.\($0)") as? Bool ?? true }
             instances = WidgetKind.allCases.filter { names.contains($0.rawValue) }

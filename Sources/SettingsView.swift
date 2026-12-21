@@ -6,6 +6,8 @@ struct SettingsView: View {
     @ObservedObject var weather: WeatherModel
     @ObservedObject var state: AppState
     @ObservedObject var updater = Updater.shared
+    /// Shown as a page in MacMod's Settings: no General, Updates or Quit sections (MacMod's has its own).
+    var embedded = false
 
     @State private var city = ""
     @State private var cityError = false
@@ -128,6 +130,7 @@ struct SettingsView: View {
                 Text("Showing: \(weather.place)").foregroundColor(.secondary)
             }
 
+            if !embedded {
             Section {
                 Toggle("Show icon in menu bar", isOn: $s.showMenuBarIcon)
                 Toggle("Open at login", isOn: Binding(
@@ -162,9 +165,10 @@ struct SettingsView: View {
                     Button("Quit MacWod") { NSApp.terminate(nil) }
                 }
             }
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 760)
+        .frame(width: embedded ? 520 : 480, height: embedded ? 640 : 760)
         .onAppear {
             city = weather.usingCurrentLocation ? "" : weather.place
             if #available(macOS 13, *) { openAtLogin = SMAppService.mainApp.status == .enabled }
