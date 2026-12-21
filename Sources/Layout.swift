@@ -150,6 +150,8 @@ final class DragOverlay: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private var mode = Mode.move
+    /// True while the closed hand is pushed for a move.
+    private var pushedHand = false
     private var startMouse = NSPoint.zero
     private var startFrame = NSRect.zero
     private static let handle: CGFloat = 34
@@ -186,7 +188,10 @@ final class DragOverlay: NSView {
         startMouse = NSEvent.mouseLocation
         if let w = window { WindowAnimator.shared.cancel(w) }
         startFrame = window?.frame ?? .zero
-        if mode == .move { NSCursor.closedHand.push() }
+        if mode == .move, !pushedHand {
+            NSCursor.closedHand.push()
+            pushedHand = true
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -210,7 +215,12 @@ final class DragOverlay: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if mode == .move { NSCursor.pop() }
+        // Pop only what mouseDown pushed: a mouse-up without its mouse-down (the click started
+        // elsewhere) would otherwise pop someone else's cursor and leave the pointer wrong.
+        if pushedHand {
+            NSCursor.pop()
+            pushedHand = false
+        }
         if let w = window { onEnded?(w.frame, mode) }
     }
 
