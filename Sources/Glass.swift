@@ -135,6 +135,8 @@ enum Glass {
             } else {
                 g.tintColor = nil
             }
+            // The see-through variants ignore tintColor, so Clear draws the tint itself.
+            g.layer?.backgroundColor = clear && clearVariant != AppSettings.clearGlass ? g.tintColor?.cgColor : nil
             return
         }
         #endif
