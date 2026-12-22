@@ -4,7 +4,7 @@ on:
     branches: [claude/clear-widget-glass]
 jobs:
   probe:
-    strategy: { fail-fast: false, matrix: { os: [xcode-27] } }
+    strategy: { fail-fast: false, matrix: { os: [xcode-27, macos-26] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

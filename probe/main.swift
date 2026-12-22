@@ -32,7 +32,8 @@ struct Cfg { var name: String; var variant: Int; var fix: String; var dark = tru
 var cfgs: [Cfg] = [Cfg(name: "style clear only", variant: -1, fix: "now"), Cfg(name: "style regular only", variant: -2, fix: "now"),
     Cfg(name: "clear, plain window", variant: -1, fix: "plain"), Cfg(name: "clear LIGHT", variant: -1, fix: "now", dark: false)]
 for v in 0...23 { cfgs.append(Cfg(name: "v\(v)", variant: v, fix: "now")) }
-for v in [4, 11] { cfgs.append(Cfg(name: "plain v\(v)", variant: v, fix: "plain")) }
+for v in [4, 1, -1] { cfgs.append(Cfg(name: "noblur v\(v)", variant: v, fix: "now+tweak")) }
+for v in [11] { cfgs.append(Cfg(name: "plain v\(v)", variant: v, fix: "plain")) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let scr = NSScreen.screens[0].frame
@@ -85,10 +86,22 @@ func glassFilter(_ l: CALayer) -> NSObject? {
     for s in l.sublayers ?? [] { if let f = glassFilter(s) { return f } }
     return nil
 }
+func findLayer(_ l: CALayer) -> CALayer? {
+    if (l.filters ?? []).contains(where: { "\($0)" == "glassBackground" }) { return l }
+    for s in l.sublayers ?? [] { if let f = findLayer(s) { return f } }
+    return nil
+}
 func info(_ w: NSWindow) -> String {
     guard let l = w.contentView?.layer, let f = glassFilter(l) else { return "no filter" }
     return ["BlurRadius", "BlurOpacity0", "BlurOpacity1", "BlurOpacity2", "BlurOpacity3", "FaceOpacity", "FaceColorMatrixWhite", "FaceColorMatrixBlack", "FaceColorMatrixMaxLuma", "FaceColorMatrixSaturation"]
         .map { "\($0.replacingOccurrences(of: "FaceColorMatrix", with: "f").replacingOccurrences(of: "BlurOpacity", with: "b"))=\(f.value(forKey: "input" + $0) ?? "-")" }.joined(separator: " ")
+}
+DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+    for (i, c) in cfgs.enumerated() where c.fix.contains("tweak") {
+        guard let l = keep[i].contentView?.layer, let b = findLayer(l) else { print("no layer"); continue }
+        b.setValue(0, forKeyPath: "filters.glassBackground.inputBlurRadius")
+        b.setValue(0, forKeyPath: "filters.glassBackground.inputFaceOpacity")
+    }
 }
 print("tint amount:", UserDefaults.standard.object(forKey: "NSGlassTintAmount") ?? "nil")
 DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
