@@ -84,8 +84,21 @@ func measure(_ path: String) {
     for (i, c) in cfgs.enumerated() { let r = m(rects[i]); print(c.name.padding(toLength: 28, withPad: " ", startingAt: 0), String(format: "mean %.3f contrast %.3f", r.0, r.1)) }
 }
 let out = CommandLine.arguments[1]
+func tree(_ l: CALayer, _ d: Int) {
+    var line = String(repeating: " ", count: d) + "\(type(of: l)) op=\(l.opacity) hidden=\(l.isHidden) \(Int(l.bounds.width))x\(Int(l.bounds.height))"
+    if let b = l.backgroundColor { line += " bg=\(b.components ?? [])" }
+    for f in (l.filters ?? []) + (l.backgroundFilters ?? []) + [l.compositingFilter].compactMap({ $0 }) {
+        line += "\n" + String(repeating: " ", count: d + 2) + "filter \(f)"
+        if let o = f as? NSObject, o.responds(to: NSSelectorFromString("inputKeys")), let ks = o.value(forKey: "inputKeys") as? [String] {
+            for k in ks { if let v = o.value(forKey: k) { line += " \(k)=\("\(v)".prefix(90).replacingOccurrences(of: "\n", with: " "))" } }
+        }
+    }
+    print(line); for s in l.sublayers ?? [] { tree(s, d + 1) }
+}
+print("tint amount:", UserDefaults.standard.object(forKey: "NSGlassTintAmount") ?? "nil")
 DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
     print("active:", app.isActive)
+    if CommandLine.arguments.contains("tree") { for i in [0, 1, 2, 18] { print("--- tree", cfgs[i].name); if let l = keep[i].contentView?.layer { tree(l, 0) } else { print("no layer") } } }
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", out]
     try? p.run(); p.waitUntilExit(); measure(out); exit(0)
 }
