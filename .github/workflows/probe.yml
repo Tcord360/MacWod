@@ -17,7 +17,7 @@ jobs:
           strings -a /System/Library/ExtensionKit/Extensions/Appearance.appex/Contents/MacOS/Appearance | grep -i -E "tint|NSGlass" | head -30
           for t in 0.5 0 1; do
             defaults write -g NSGlassTintAmount -float $t; sleep 1
-            echo "#### amount $t"; out/probe out/a$t.png $([ $t = 1 ] || echo tree); shot a$t
+            echo "#### amount $t"; out/probe out/a$t.png; shot a$t
           done
       - uses: actions/upload-artifact@v4
         if: always()

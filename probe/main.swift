@@ -9,9 +9,6 @@ func dump(_ c: AnyClass, _ pat: String) {
         .filter { $0.range(of: pat, options: [.regularExpression, .caseInsensitive]) != nil }.sorted()
     print("== \(c)", names.joined(separator: " "))
 }
-dump(NSGlassEffectView.self, ".")
-dump(NSWindow.self, "appearance|glass|forceMain")
-if let c = NSClassFromString("NSGlassEffectContainerView") { dump(c, ".") }
 
 func call(_ o: NSObject, _ s: String, _ v: Bool) -> Bool {
     let sel = NSSelectorFromString(s)
@@ -64,7 +61,8 @@ for (i, c) in cfgs.enumerated() {
     Glass.setPrivateInt(g, "_variant", c.variant)
     if now { Glass.setPrivateInt(g, "_subduedState", 0) }
     if let s = c.scrim { Glass.setPrivateInt(g, "_scrimState", s) }
-    w.contentView = g
+    let box = NSView(frame: NSRect(origin: .zero, size: f.size))
+    g.frame = box.bounds; g.autoresizingMask = [.width, .height]; box.addSubview(g); w.contentView = box
     if c.fix.contains("force") { let ok = call(w, "_setForceMainAppearance:", true); if i % cols == 0 { print("force main responds:", ok) } }
     w.orderFrontRegardless(); keep.append(w); rects.append(f)
 }
@@ -81,24 +79,22 @@ func measure(_ path: String) {
         let a = v.reduce(0, +) / Double(v.count)
         return (a, (v.map { ($0 - a) * ($0 - a) }.reduce(0, +) / Double(v.count)).squareRoot())
     }
-    for (i, c) in cfgs.enumerated() { let r = m(rects[i]); print(c.name.padding(toLength: 28, withPad: " ", startingAt: 0), String(format: "mean %.3f contrast %.3f", r.0, r.1)) }
+    for (i, c) in cfgs.enumerated() { let r = m(rects[i]); print(c.name.padding(toLength: 28, withPad: " ", startingAt: 0), String(format: "mean %.3f contrast %.3f", r.0, r.1), info(keep[i])) }
 }
 let out = CommandLine.arguments[1]
-func tree(_ l: CALayer, _ d: Int) {
-    var line = String(repeating: " ", count: d) + "\(type(of: l)) op=\(l.opacity) hidden=\(l.isHidden) \(Int(l.bounds.width))x\(Int(l.bounds.height))"
-    if let b = l.backgroundColor { line += " bg=\(b.components ?? [])" }
-    for f in (l.filters ?? []) + (l.backgroundFilters ?? []) + [l.compositingFilter].compactMap({ $0 }) {
-        line += "\n" + String(repeating: " ", count: d + 2) + "filter \(f)"
-        if let o = f as? NSObject, o.responds(to: NSSelectorFromString("inputKeys")), let ks = o.value(forKey: "inputKeys") as? [String] {
-            for k in ks { if let v = o.value(forKey: k) { line += " \(k)=\("\(v)".prefix(90).replacingOccurrences(of: "\n", with: " "))" } }
-        }
-    }
-    print(line); for s in l.sublayers ?? [] { tree(s, d + 1) }
+func glassFilter(_ l: CALayer) -> NSObject? {
+    for f in l.filters ?? [] { if let o = f as? NSObject, "\(o)" == "glassBackground" { return o } }
+    for s in l.sublayers ?? [] { if let f = glassFilter(s) { return f } }
+    return nil
+}
+func info(_ w: NSWindow) -> String {
+    guard let l = w.contentView?.layer, let f = glassFilter(l) else { return "no filter" }
+    return ["BlurRadius", "BlurOpacity0", "BlurOpacity1", "BlurOpacity2", "BlurOpacity3", "FaceOpacity", "FaceColorMatrixWhite", "FaceColorMatrixBlack", "FaceColorMatrixMaxLuma", "FaceColorMatrixSaturation"]
+        .map { "\($0.replacingOccurrences(of: "FaceColorMatrix", with: "f").replacingOccurrences(of: "BlurOpacity", with: "b"))=\(f.value(forKey: "input" + $0) ?? "-")" }.joined(separator: " ")
 }
 print("tint amount:", UserDefaults.standard.object(forKey: "NSGlassTintAmount") ?? "nil")
 DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
     print("active:", app.isActive)
-    if CommandLine.arguments.contains("tree") { for i in [0, 1, 2, 18] { print("--- tree", cfgs[i].name); if let l = keep[i].contentView?.layer { tree(l, 0) } else { print("no layer") } } }
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", out]
     try? p.run(); p.waitUntilExit(); measure(out); exit(0)
 }
