@@ -4,7 +4,7 @@ on:
     branches: [claude/clear-widget-glass]
 jobs:
   probe:
-    strategy: { fail-fast: false, matrix: { os: [xcode-27, macos-26] } }
+    strategy: { fail-fast: false, matrix: { os: [xcode-27] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -14,11 +14,8 @@ jobs:
           mkdir -p out
           swiftc -swift-version 5 -suppress-warnings probe/main.swift $(ls Sources/*.swift | grep -v main.swift) -o out/probe
           shot() { sips -Z 1100 -s format jpeg -s formatOptions 55 "out/$1.png" --out "out/$1.jpg" >/dev/null; echo "IMG $1 $(base64 -i out/$1.jpg | tr -d '\n')"; }
-          strings -a /System/Library/ExtensionKit/Extensions/Appearance.appex/Contents/MacOS/Appearance | grep -i -E "tint|NSGlass" | head -30
-          for t in 0 0.5 1; do
-            defaults write -g NSGlassTintAmount -float $t; sleep 1
-            echo "#### amount $t"; out/probe out/a$t.png; shot a$t
-          done
+          defaults write -g NSGlassTintAmount -float 0
+          out/probe out; for n in before after tinted; do shot $n; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "probe-${{ matrix.os }}", path: out/*.png }

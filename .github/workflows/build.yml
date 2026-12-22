@@ -11,7 +11,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    # An Intel Mac: the app is built for both chips either way, and GitHub's Apple silicon Macs often
+    # have a queue so long that it gives up on the run.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
