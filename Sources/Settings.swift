@@ -13,10 +13,12 @@ final class AppSettings: ObservableObject {
     static let shared = AppSettings()
     private let d = AppDefaults.store
 
+    /// The "Clear" choice. Glass.swift picks the variant that is really see-through on this macOS.
+    static let clearGlass = 1
     /// Private NSGlassEffectView variants (macOS 26). 4 = "widgets", what Apple's desktop widgets use.
     static let glassVariants: [(id: Int, name: String)] = [
+        (clearGlass, "Clear"),
         (4, "Widgets (Apple's widget glass)"),
-        (1, "Clear"),
         (0, "Regular"),
         (9, "Notification Center"),
         (8, "Control Center"),
@@ -62,7 +64,9 @@ final class AppSettings: ObservableObject {
     // Refresh intervals, in seconds (weather in minutes).
 
     private init() {
-        glassVariant = d.object(forKey: "glassVariant") as? Int ?? 4
+        // "Widgets" was the default until macOS 27 gave it a heavy blur; move that default to Clear once.
+        let savedGlass = d.object(forKey: "glassVariant") as? Int
+        glassVariant = savedGlass == 4 && !d.bool(forKey: "clearIsDefault") ? Self.clearGlass : savedGlass ?? Self.clearGlass
         ccGlassVariant = d.object(forKey: "ccGlassVariant") as? Int ?? 8
         keepGlassActive = d.object(forKey: "keepGlassActive") as? Bool ?? true
         tint = d.object(forKey: "tint") as? Double ?? 0
@@ -83,6 +87,13 @@ final class AppSettings: ObservableObject {
             instances = WidgetKind.allCases.filter { names.contains($0.rawValue) }
                 .map { WidgetInstance(id: $0.rawValue, kind: $0) }
         }
+    }
+
+    /// Writes the one-time move to Clear (property observers don't run in init).
+    func saveMigration() {
+        guard !d.bool(forKey: "clearIsDefault") else { return }
+        d.set(glassVariant, forKey: "glassVariant")
+        d.set(true, forKey: "clearIsDefault")
     }
 
     func isVisible(_ k: WidgetKind) -> Bool { instances.contains { $0.kind == k } }
@@ -107,7 +118,7 @@ final class AppSettings: ObservableObject {
     }
 
     func resetGlass() {
-        glassVariant = 4
+        glassVariant = Self.clearGlass
         ccGlassVariant = 8
         keepGlassActive = true
         tint = 0

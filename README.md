@@ -2,7 +2,7 @@
 
 Clear-glass copies of the macOS Calendar, Battery and Weather desktop widgets, so your widgets can look "clear" while your app icons stay on the Default style.
 
-macOS uses one style for every widget, and third-party widgets can't opt out of it. So MacWod doesn't use WidgetKit. It draws its own panels just above the wallpaper, with the macOS 26 clear Liquid Glass material (`NSGlassEffectView`, style `.clear`).
+macOS uses one style for every widget, and third-party widgets can't opt out of it. So MacWod doesn't use WidgetKit. It draws its own panels just above the wallpaper, with clear Liquid Glass (`NSGlassEffectView`). On macOS 27 Apple's own clear style is blurred, so there it picks a see-through variant instead (see `Glass.checkClear`).
 
 ## Install
 1. Download `MacWod.zip` from the **Releases** page (tag `latest`) and unzip it.

@@ -7,7 +7,12 @@ private let secondary = Color.white.opacity(0.62)
 private struct ClearText: ViewModifier {
     @ObservedObject var settings = AppSettings.shared
     func body(content: Content) -> some View {
-        content.shadow(color: .black.opacity(settings.textShadow ? 0.18 : 0), radius: 1.2, x: 0, y: 0.5)
+        // Clear glass doesn't dim what's behind it, so there the text needs a stronger shadow.
+        let clear = settings.glassVariant == AppSettings.clearGlass
+        let on = settings.textShadow
+        content
+            .shadow(color: .black.opacity(!on ? 0 : clear ? 0.5 : 0.18), radius: clear ? 1 : 1.2, x: 0, y: 0.5)
+            .shadow(color: .black.opacity(on && clear ? 0.4 : 0), radius: 5, x: 0, y: 1)
     }
 }
 

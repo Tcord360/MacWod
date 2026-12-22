@@ -35,9 +35,45 @@ enum Glass {
         objc_setAssociatedObject(view, &controlCenterKey, NSNumber(value: on), .OBJC_ASSOCIATION_RETAIN)
     }
 
-    private static func variant(for view: NSView) -> Int {
+    private static func chosen(for view: NSView) -> Int {
         let cc = (objc_getAssociatedObject(view, &controlCenterKey) as? NSNumber)?.boolValue ?? false
         return cc ? AppSettings.shared.ccGlassVariant : AppSettings.shared.glassVariant
+    }
+
+    // MARK: Clear
+
+    /// On macOS 27 Apple's own "clear" style blurs what's behind it, and private variant 1 is the frosted
+    /// regular glass. These variants don't blur or tint. The numbers move between macOS versions,
+    /// so `checkClear` looks at what the glass really does and moves on to the next one if it's foggy.
+    private static let clearCandidates = [14, 11] + (0...23).filter { $0 != 14 && $0 != 11 }
+    private static var clearIndex = 0
+
+    private static var clearVariant: Int {
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27 { return AppSettings.clearGlass }
+        return clearCandidates[min(clearIndex, clearCandidates.count - 1)]
+    }
+
+    static func isClear(_ view: NSView) -> Bool { chosen(for: view) == AppSettings.clearGlass }
+
+    /// Call when the views are on screen. True if the clear glass turned out foggy and another variant
+    /// was picked: configure the views again, then check again.
+    static func checkClear(_ views: [NSView]) -> Bool {
+        guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27,
+              clearIndex < clearCandidates.count - 1,
+              let view = views.first(where: { isClear($0) && $0.window != nil }),
+              let layer = view.layer, isFoggy(layer) else { return false }
+        clearIndex += 1
+        return true
+    }
+
+    /// Whether a glass view's background filter blurs or recolors what's behind it.
+    static func isFoggy(_ layer: CALayer) -> Bool {
+        for case let f as NSObject in layer.filters ?? [] where "\(f)" == "glassBackground" {
+            let blur = (f.value(forKey: "inputBlurRadius") as? NSNumber)?.doubleValue ?? 0
+            let face = (f.value(forKey: "inputFaceOpacity") as? NSNumber)?.doubleValue ?? 0
+            if blur > 0.5 || face > 0.05 { return true }
+        }
+        return (layer.sublayers ?? []).contains(where: isFoggy)
     }
 
     private static func radius(for view: NSView) -> CGFloat {
@@ -81,10 +117,17 @@ enum Glass {
         if #available(macOS 26.0, *), let g = view as? NSGlassEffectView {
             WidgetGlassView.keepActive = s.keepGlassActive
             g.cornerRadius = radius(for: g)
-            let v = variant(for: g)
+            let clear = isClear(g)
+            let v = clear ? clearVariant : chosen(for: g)
             g.style = v == 0 ? .regular : .clear
             setPrivateInt(g, "_variant", v)
             if s.keepGlassActive { setPrivateInt(g, "_subduedState", 0) }
+            // A hairline edge, so a fully see-through widget still reads as a pane of glass.
+            g.wantsLayer = true
+            g.layer?.cornerRadius = g.cornerRadius
+            g.layer?.cornerCurve = .continuous
+            g.layer?.borderWidth = clear ? 0.75 : 0
+            g.layer?.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
             if s.tint > 0.001 {
                 g.tintColor = NSColor.black.withAlphaComponent(CGFloat(s.tint))
             } else if s.tint < -0.001 {

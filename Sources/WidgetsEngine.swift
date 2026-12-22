@@ -99,6 +99,7 @@ final class WidgetsEngine: NSObject {
     // Everything is keyed by widget instance id, so the same kind can be on the desktop many times.
     private var windows: [String: WidgetWindow] = [:]
     private var glassViews: [String: NSView] = [:]
+    private var clearCheck: DispatchWorkItem?
     private var overlays: [String: DragOverlay] = [:]
     private var kinds: [String: WidgetKind] = [:]
     private let ghost = GhostCanvas()
@@ -126,6 +127,7 @@ final class WidgetsEngine: NSObject {
     func start() {
         guard !started else { rebuildAll(); return }
         started = true
+        settings.saveMigration()
         // Layout v2: the Wi-Fi group got Apple's taller proportions; drop its old saved size.
         if defaults.integer(forKey: "layoutVersion") < 2 {
             defaults.removeObject(forKey: "frame.connectivity")
@@ -335,6 +337,19 @@ final class WidgetsEngine: NSObject {
     @objc private func reapplyGlass() {
         for (_, g) in glassViews { Glass.configure(g) }
         for (_, o) in overlays { o.needsDisplay = true }
+        checkClear()
+    }
+
+    /// Makes sure Clear is see-through on this macOS (see Glass.checkClear). The glass needs a moment
+    /// to take on its new look before it can be checked.
+    private func checkClear() {
+        clearCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, Glass.checkClear(Array(self.glassViews.values)) else { return }
+            self.reapplyGlass()
+        }
+        clearCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
     private func defaultFrame(_ k: WidgetKind) -> NSRect {
