@@ -29,13 +29,10 @@ final class Stripes: NSView {
 }
 
 struct Cfg { var name: String; var variant: Int; var fix: String; var dark = true; var scrim: Int? = nil }
-var cfgs: [Cfg] = []
-for fix in ["plain", "now", "force", "now+force"] {
-    for v in [4, 1, 0, 8, 2, 11] { cfgs.append(Cfg(name: "\(fix) v\(v)", variant: v, fix: fix)) }
-}
-for v in [4, 1, 8] { cfgs.append(Cfg(name: "now+force LIGHT v\(v)", variant: v, fix: "now+force", dark: false)) }
-for v in [4, 1, 8] { cfgs.append(Cfg(name: "now+force scrim0 v\(v)", variant: v, fix: "now+force", scrim: 0)) }
-
+var cfgs: [Cfg] = [Cfg(name: "style clear only", variant: -1, fix: "now"), Cfg(name: "style regular only", variant: -2, fix: "now"),
+    Cfg(name: "clear, plain window", variant: -1, fix: "plain"), Cfg(name: "clear LIGHT", variant: -1, fix: "now", dark: false)]
+for v in 0...23 { cfgs.append(Cfg(name: "v\(v)", variant: v, fix: "now")) }
+for v in [4, 11] { cfgs.append(Cfg(name: "plain v\(v)", variant: v, fix: "plain")) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let scr = NSScreen.screens[0].frame
@@ -55,10 +52,11 @@ for (i, c) in cfgs.enumerated() {
     w.isOpaque = false; w.backgroundColor = .clear; w.hasShadow = false; w.level = lvl
     w.appearance = NSAppearance(named: c.dark ? .darkAqua : .aqua)
     let t = NSTextField(labelWithString: c.name); t.textColor = .white; t.font = .systemFont(ofSize: 10)
+    let hold = NSView(frame: NSRect(origin: .zero, size: f.size)); t.frame = NSRect(x: 14, y: 8, width: 130, height: 14); hold.addSubview(t)
     let g: NSGlassEffectView = now ? WidgetGlassView() : NSGlassEffectView()
-    g.contentView = t; g.cornerRadius = 24
-    g.style = c.variant == 0 ? .regular : .clear
-    Glass.setPrivateInt(g, "_variant", c.variant)
+    g.frame = hold.bounds; g.contentView = hold; g.cornerRadius = 24
+    g.style = (c.variant == 0 || c.variant == -2) ? .regular : .clear
+    if c.variant >= 0 { Glass.setPrivateInt(g, "_variant", c.variant) } else { print(c.name, "variant is", g.value(forKey: "_variant") ?? "?") }
     if now { Glass.setPrivateInt(g, "_subduedState", 0) }
     if let s = c.scrim { Glass.setPrivateInt(g, "_scrimState", s) }
     let box = NSView(frame: NSRect(origin: .zero, size: f.size))
