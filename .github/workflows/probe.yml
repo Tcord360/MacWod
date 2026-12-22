@@ -1,0 +1,22 @@
+name: Glass probe (temporary)
+on:
+  push:
+    branches: [claude/clear-widget-glass]
+jobs:
+  probe:
+    strategy: { fail-fast: false, matrix: { os: [xcode-27, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers; swift --version
+          mkdir -p out
+          swiftc -swift-version 5 probe/main.swift Sources/Glass.swift Sources/Settings.swift Sources/AppDefaults.swift Sources/Layout.swift Sources/Styles.swift -o out/probe 2>&1 | grep error: || true
+          test -x out/probe || swiftc -swift-version 5 probe/main.swift $(ls Sources/*.swift | grep -v main.swift) -o out/probe
+          defaults read -g | grep -i -E "glass|transp|contrast|reduce" || echo "no glass keys"
+          for f in /System/Library/ExtensionKit/Extensions/Appearance*.appex/Contents/MacOS/*; do echo "$f"; strings -a "$f" | grep -i glass | head -60; done
+          out/probe out/default.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "probe-${{ matrix.os }}", path: out/*.png }
