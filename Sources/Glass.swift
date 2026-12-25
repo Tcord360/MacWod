@@ -163,7 +163,8 @@ enum Glass {
 }
 
 /// Borderless desktop-level window that always draws with an "active" appearance.
-final class WidgetWindow: NSWindow {
+/// A non-activating panel, so clicking a widget doesn't bring the app's Settings window to the front.
+final class WidgetWindow: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 

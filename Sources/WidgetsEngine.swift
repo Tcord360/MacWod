@@ -265,7 +265,7 @@ final class WidgetsEngine: NSObject {
     private func buildWindow(_ inst: WidgetInstance, frame given: NSRect? = nil) {
         let id = inst.id, k = inst.kind
         let frame = given ?? savedFrame(id, k) ?? defaultFrame(k)
-        let w = WidgetWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let w = WidgetWindow(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         w.isOpaque = false
         w.backgroundColor = .clear
         w.hasShadow = false
@@ -273,6 +273,7 @@ final class WidgetsEngine: NSObject {
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
         w.ignoresMouseEvents = false
         w.isReleasedWhenClosed = false
+        w.hidesOnDeactivate = false   // panels hide by default when another app is in front
         w.appearance = NSAppearance(named: .darkAqua)
 
         let host = ClickHostingView(rootView: widgetContent(id, k))
